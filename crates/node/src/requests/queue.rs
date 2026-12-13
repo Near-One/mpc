@@ -573,27 +573,13 @@ where
     /// These are the requests successfully submitted in the block, and the
     /// completed_requests are the requests whose responses are included in the block.
     pub(crate) fn notify_new_block(&mut self, update: RequestsUpdate<RequestType>) {
-        let (
-            mpc_pending_queue_responses_indexed,
-            mpc_pending_queue_matching_responses_indexed,
-            mpc_pending_requests_queue_requests_indexed,
-        ) = match RequestType::get_type() {
-            types::RequestType::CKD => (
-                &metrics::MPC_PENDING_CKDS_QUEUE_RESPONSES_INDEXED,
-                &metrics::MPC_PENDING_CKDS_QUEUE_MATCHING_RESPONSES_INDEXED,
-                &metrics::MPC_PENDING_CKDS_QUEUE_REQUESTS_INDEXED,
-            ),
-            types::RequestType::Signature => (
-                &metrics::MPC_PENDING_SIGNATURES_QUEUE_RESPONSES_INDEXED,
-                &metrics::MPC_PENDING_SIGNATURES_QUEUE_MATCHING_RESPONSES_INDEXED,
-                &metrics::MPC_PENDING_SIGNATURES_QUEUE_REQUESTS_INDEXED,
-            ),
-            types::RequestType::VerifyForeignTx => (
-                &metrics::MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_RESPONSES_INDEXED_TOTAL,
-                &metrics::MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_MATCHING_RESPONSES_INDEXED_TOTAL,
-                &metrics::MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_REQUESTS_INDEXED_TOTAL,
-            ),
-        };
+        let request_type_label = RequestType::get_type().to_string();
+        let mpc_pending_queue_responses_indexed =
+            metrics::MPC_PENDING_REQUESTS_QUEUE_RESPONSES_INDEXED_TOTAL
+                .with_label_values(&[request_type_label.as_str()]);
+        let mpc_pending_requests_queue_requests_indexed =
+            metrics::MPC_PENDING_REQUESTS_QUEUE_REQUESTS_INDEXED_TOTAL
+                .with_label_values(&[request_type_label.as_str()]);
         let RequestsUpdate::<RequestType> {
             requests,
             completed_requests,
@@ -626,7 +612,9 @@ where
                 .entry(request_id)
                 .and_modify(|queued_request| {
                     queued_request.add_indexed_respond_tx(indexed_respond_tx.clone());
-                    mpc_pending_queue_matching_responses_indexed.inc();
+                    metrics::MPC_PENDING_REQUESTS_QUEUE_MATCHING_RESPONSES_INDEXED_TOTAL
+                        .with_label_values(&[request_type_label.as_str()])
+                        .inc();
                 });
         }
     }
@@ -642,27 +630,7 @@ where
     pub fn get_requests_to_attempt(
         &mut self,
     ) -> Vec<Arc<GenerationAttempt<RequestType, ChainRespondArgsType>>> {
-        let (
-            mpc_pending_queue_finalized_responses,
-            request_response_latency_blocks,
-            request_response_latency_seconds,
-        ) = match RequestType::get_type() {
-            types::RequestType::CKD => (
-                &metrics::MPC_PENDING_CKDS_QUEUE_FINALIZED_RESPONSES_INDEXED,
-                &metrics::CKD_REQUEST_RESPONSE_LATENCY_BLOCKS,
-                &metrics::CKD_REQUEST_RESPONSE_LATENCY_SECONDS,
-            ),
-            types::RequestType::Signature => (
-                &metrics::MPC_PENDING_SIGNATURES_QUEUE_FINALIZED_RESPONSES_INDEXED,
-                &metrics::SIGNATURE_REQUEST_RESPONSE_LATENCY_BLOCKS,
-                &metrics::SIGNATURE_REQUEST_RESPONSE_LATENCY_SECONDS,
-            ),
-            types::RequestType::VerifyForeignTx => (
-                &metrics::MPC_PENDING_VERIFY_FOREIGN_TXS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL,
-                &metrics::VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_BLOCKS,
-                &metrics::VERIFY_FOREIGN_TXS_REQUEST_RESPONSE_LATENCY_SECONDS,
-            ),
-        };
+        let request_type_label = RequestType::get_type().to_string();
         let now = self.clock.now();
 
         let my_indexer_height = self
@@ -709,10 +677,7 @@ where
                 && let Some(chain) = request.request.get_foreign_chain()
             {
                 metrics::MPC_NUM_REQUESTS_WITHOUT_REFINED_LEADER_TOTAL
-                    .with_label_values(&[
-                        RequestType::get_type().to_string().as_str(),
-                        chain.label(),
-                    ])
+                    .with_label_values(&[request_type_label.as_str(), chain.label()])
                     .inc();
             }
             match request.process(
@@ -740,6 +705,15 @@ where
                     received_at,
                     block_height,
                 } => {
+                    let mpc_pending_queue_finalized_responses =
+                        metrics::MPC_PENDING_REQUESTS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL
+                            .with_label_values(&[request_type_label.as_str()]);
+                    let request_response_latency_blocks =
+                        metrics::MPC_REQUEST_RESPONSE_LATENCY_BLOCKS
+                            .with_label_values(&[request_type_label.as_str()]);
+                    let request_response_latency_seconds =
+                        metrics::MPC_REQUEST_RESPONSE_LATENCY_SECONDS
+                            .with_label_values(&[request_type_label.as_str()]);
                     mpc_pending_queue_finalized_responses.inc();
                     // Response block ≥ request block by construction; `None` means a reorg or a bug.
                     let latency_blocks = block_height
@@ -785,21 +759,11 @@ where
                     });
             }
         }
-        let (mpc_pending_requests_queue_size, mpc_pending_requests_queue_attempts_generated) =
-            match RequestType::get_type() {
-                types::RequestType::CKD => (
-                    &metrics::MPC_PENDING_CKDS_QUEUE_SIZE,
-                    &metrics::MPC_PENDING_CKDS_QUEUE_ATTEMPTS_GENERATED,
-                ),
-                types::RequestType::Signature => (
-                    &metrics::MPC_PENDING_SIGNATURES_QUEUE_SIZE,
-                    &metrics::MPC_PENDING_SIGNATURES_QUEUE_ATTEMPTS_GENERATED,
-                ),
-                types::RequestType::VerifyForeignTx => (
-                    &metrics::MPC_PENDING_VERIFY_FOREIGN_TX_QUEUE_SIZE_TOTAL,
-                    &metrics::MPC_PENDING_VERIFY_FOREIGN_TX_QUEUE_ATTEMPTS_GENERATED_TOTAL,
-                ),
-            };
+        let mpc_pending_requests_queue_size = metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
+            .with_label_values(&[request_type_label.as_str()]);
+        let mpc_pending_requests_queue_attempts_generated =
+            metrics::MPC_PENDING_REQUESTS_QUEUE_ATTEMPTS_GENERATED_TOTAL
+                .with_label_values(&[request_type_label.as_str()]);
 
         mpc_pending_requests_queue_size.set(self.requests.len() as i64);
         mpc_pending_requests_queue_attempts_generated.inc_by(result.len() as u64);
