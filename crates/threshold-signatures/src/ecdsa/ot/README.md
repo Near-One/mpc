@@ -16,7 +16,7 @@ Implements the "Simplest" OT Protocol \[[CO15](https://eprint.iacr.org/2015/267)
 
 ### `base/pvw08.rs`
 
-Implements the batched OT from the DDH dual-mode cryptosystem of \[[PVW08](https://eprint.iacr.org/2007/348)\] in messy mode, specified in [`docs/ecdsa/pvw08.md`](../../../docs/ecdsa/pvw08.md). It is under construction: today it holds the common reference string, and CO15 remains the base OT in use.
+Implements the batched OT from the DDH dual-mode cryptosystem of \[[PVW08](https://eprint.iacr.org/2007/348)\] in messy mode, specified in [`docs/ecdsa/pvw08.md`](../../../docs/ecdsa/pvw08.md).
 
 ### `extension/kos15_roy22/random.rs`
 

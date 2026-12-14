@@ -22,6 +22,9 @@ impl_secret_debug!(BitVector);
 impl DefaultIsZeroes for BitVector {}
 
 impl BitVector {
+    /// The number of bits that [`BitVector::bits`] yields.
+    pub const BITS: usize = SEC_PARAM_64 * 64;
+
     pub fn zero() -> Self {
         Self([0u64; SEC_PARAM_64])
     }

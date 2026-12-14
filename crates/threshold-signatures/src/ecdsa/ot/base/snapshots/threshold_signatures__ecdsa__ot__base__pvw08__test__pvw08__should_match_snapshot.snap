@@ -1,0 +1,5 @@
+---
+source: crates/threshold-signatures/src/ecdsa/ot/base/pvw08.rs
+expression: "hex::encode(digest)"
+---
+6b07078e66b00e5093aa0e75d79bdd06794b3f6dc5b51822c483d471bc633295

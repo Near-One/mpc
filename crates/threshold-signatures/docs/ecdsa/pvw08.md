@@ -9,6 +9,8 @@ whose outputs have unknown discrete logarithms.
 $\mathsf{DST}$ is a domain separation tag that only this protocol uses.
 A receiver $\mathcal{R}$ and a sender $\mathcal{S}$ wish to run $\ell$ oblivious
 transfers.
+The implementation fixes $\ell$ to the security parameter $\lambda = 128$, the
+number of base transfers that the OT extension consumes.
 
 The inputs to this protocol are:
 
