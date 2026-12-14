@@ -4,7 +4,7 @@
 /// # Fully redacted
 /// When all fields are secret, outputs `TypeName(<redacted>)`:
 /// ```ignore
-/// impl_secret_debug!(ScalarWrapper);
+/// impl_secret_debug!(Randomness);
 /// ```
 ///
 /// # Partially redacted
