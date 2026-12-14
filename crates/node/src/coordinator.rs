@@ -1,7 +1,7 @@
 use crate::assets::cleanup::{self, EpochData};
 use crate::config::{MpcConfig, ParticipantInfo, ParticipantsConfig, SecretsConfig};
 use crate::db::SecretDB;
-use crate::foreign_chain_policy::{self, SupportersByForeignChain};
+use crate::foreign_chain_policy;
 use crate::foreign_chain_registrar;
 use crate::indexer::foreign_chain::{ForeignChainSupporters, ForeignChainWhitelist};
 use crate::indexer::handler::ChainBlockUpdate;
@@ -706,32 +706,14 @@ where
                 ));
 
                 // `running_mpc_config.participants` is the running set retained
-                // to resharing survivors (active ∩ prospective), so a chain only
-                // counts as available when a quorum of nodes that can sign now
-                // and remain after the reshare supports it. With no ForeignTx
-                // domain nothing can be available, so the resolver isn't
-                // spawned and the provider sees a constant empty map.
-                let foreign_tx_signing_threshold =
-                    foreign_chain_policy::foreign_tx_signing_threshold(&running_state.domains);
+                // to resharing survivors (active ∩ prospective), so only nodes
+                // that can sign now and remain after the reshare count as
+                // supporters of a chain.
                 let (supporters_by_foreign_chain, _supporters_resolver_task) =
-                    match foreign_tx_signing_threshold {
-                        Some(foreign_tx_signing_threshold) => {
-                            let (receiver, task) =
-                                foreign_chain_policy::spawn_supporters_by_foreign_chain(
-                                    foreign_chain_supporters_receiver,
-                                    running_mpc_config.participants.clone(),
-                                    foreign_tx_signing_threshold,
-                                );
-                            (receiver, Some(task))
-                        }
-                        None => {
-                            // No resolver to feed it: the sender is dropped on
-                            // purpose and the provider sees a constant empty map.
-                            let (_sender, receiver) =
-                                watch::channel(SupportersByForeignChain::new());
-                            (receiver, None)
-                        }
-                    };
+                    foreign_chain_policy::spawn_supporters_by_foreign_chain(
+                        foreign_chain_supporters_receiver,
+                        running_mpc_config.participants.clone(),
+                    );
 
                 let signing_thresholds = running_state
                     .domains

@@ -240,8 +240,7 @@ enum NoRpcQuorumError {
 }
 
 /// A chain counts as available when the supporters map has an entry for it:
-/// the chain is available on the contract and a signing quorum of current
-/// participants supports it.
+/// the chain is available on the contract.
 fn ensure_chain_is_available(
     supporters_by_foreign_chain: &SupportersByForeignChain,
     foreign_chain: dtos::ForeignChain,
