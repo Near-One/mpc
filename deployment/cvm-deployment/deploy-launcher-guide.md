@@ -25,7 +25,7 @@ Also review specific MPC configuration in [running-an-mpc-node-in-tdx-external-g
 - Launcher and MPC node manifest digests set via `LAUNCHER_MANIFEST_DIGEST` and `MPC_MANIFEST_DIGEST`, the contract account id via `MPC_CONTRACT_ID` and the genesis hash of its chain via `NEAR_GENESIS_HASH` (the script renders `crates/contract/assets/launcher_docker_compose.yaml.template` with them)
 - Deployment configuration in `*.env` file
 - user-config.toml file (TOML format)
-- See full CLI documentation here: [vmm-cli-user-guide.md](https://github.com/Dstack-TEE/dstack/blob/v0.6.5/docs/vmm-cli-user-guide.md)
+- See full CLI documentation here: [vmm-cli-user-guide.md](https://github.com/Dstack-TEE/dstack/blob/v0.6.8/docs/vmm-cli-user-guide.md)
 
 ---
 
@@ -142,7 +142,7 @@ INTERNAL_MPC_MAIN_PORT=80
 INTERNAL_MPC_MIGRATION_PORT=8079
 
 # OS image
-OS_IMAGE=dstack-0.6.5
+OS_IMAGE=dstack-0.6.8
 
 # Launcher and MPC node manifest digests (filled into the launcher compose
 # template at deploy time). These must match digests voted into the contract.

@@ -56,14 +56,14 @@ several providers to choose from, such as
    ```
 
 3. Follow the instructions in
-   [Dstack's Getting Started section in their README](https://github.com/Dstack-TEE/dstack/tree/v0.6.5?tab=readme-ov-file#-getting-started)
-   to build `dstack-vmm` at tag `v0.6.5`. In `vmm.toml`, set `qemu_hotplug_off = false` under
+   [Dstack's Getting Started section in their README](https://github.com/Dstack-TEE/dstack/tree/v0.6.8?tab=readme-ov-file#-getting-started)
+   to build `dstack-vmm` at tag `v0.6.8`. In `vmm.toml`, set `qemu_hotplug_off = false` under
    `[cvm]`: the on-chain OS measurements are taken with it, and the default (`true`) changes
-   RTMR0. Then download the 0.6.5 guest image into the VMM's image directory:
+   RTMR0. Then download the `0.6.8` guest image into the VMM's image directory:
 
    ```bash
-   wget https://github.com/Dstack-TEE/dstack/releases/download/mkosi-os-v0.6.5/dstack-0.6.5.tar.gz
-   tar -xvf dstack-0.6.5.tar.gz -C images/
+   wget https://github.com/Dstack-TEE/dstack/releases/download/os-v0.6.8/dstack-0.6.8.tar.gz
+   tar -xvf dstack-0.6.8.tar.gz -C images/
    ```
 
    dstack 0.6 ships no dev image, so there is no SSH into the CVM.
@@ -120,7 +120,7 @@ several providers to choose from, such as
 3. Fill in the form
 
    - name: `mpc_tee_test` (this parameter can be selected at will)
-   - image: `dstack-0.6.5`
+   - image: `dstack-0.6.8`
    - 8 CPUs
    - 64GiB Memory
    - 200GiB Storage
@@ -247,7 +247,7 @@ several providers to choose from, such as
 Now data of the MPC node deployed can be accessed on your local machine:
 
 1. Go to the VM list in <http://localhost:8090>. Click on the "View logs button".
-   The 0.6.5 guest agent shows the container list and logs only to callers with the
+   The `0.6.8` guest agent shows the container list and logs only to callers with the
    `guest:containers` and `guest:logs` scopes: add both to `anonymous_scopes` under
    `[cvm.guest_agent_api]` in `vmm.toml`. The list replaces the default one, so keep
    `"guest:dashboard", "guest:version", "guest:health", "guest:info"` in it.

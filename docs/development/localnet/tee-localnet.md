@@ -353,7 +353,7 @@ near contract call-function as-transaction mpc-contract.test.near vote_add_launc
 The allowed OS measurements start empty too, and the contract rejects every Dstack attestation until one set is voted in. Both nodes vote for the measurement set of the OS image the CVMs run: `crates/mpc-attestation/assets/tcb_info.json` for dstack 0.6.8, `crates/mpc-attestation/assets/tcb_info_dstack_0.6.5.json` for dstack 0.6.5, or `crates/mpc-attestation/assets/tcb_info_dstack_0.5.8.json` for dstack 0.5.8:
 
 ```bash
-TCB_FILE=crates/mpc-attestation/assets/tcb_info_dstack_0.6.5.json  # dstack 0.6.8: tcb_info.json, dstack 0.5.8: tcb_info_dstack_0.5.8.json
+TCB_FILE=crates/mpc-attestation/assets/tcb_info.json  # dstack 0.6.5: tcb_info_dstack_0.6.5.json, dstack 0.5.8: tcb_info_dstack_0.5.8.json
 MRTD=$(jq -r '.mrtd' $TCB_FILE)
 RTMR0=$(jq -r '.rtmr0' $TCB_FILE)
 RTMR1=$(jq -r '.rtmr1' $TCB_FILE)
