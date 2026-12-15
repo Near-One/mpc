@@ -1,18 +1,17 @@
 use super::foreign_chain::{self, ForeignChainWhitelist};
 use super::handler;
 use super::migrations::{self, ContractMigrationInfo};
-use super::near_data_wipe;
 use super::participants;
 use super::stats;
 use super::{IndexerAPI, IndexerState};
 #[cfg(feature = "network-hardship-simulation")]
 use crate::config;
-use crate::home_paths;
 use crate::indexer::configs::IndexerConfigExt;
 use crate::indexer::tee;
 use crate::indexer::tx_sender::{TransactionProcessorHandle, TransactionSender};
 use crate::types::LogTransaction;
 use chain_gateway::ChainGateway;
+use chain_gateway::near_data_wipe;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use mpc_node_config::IndexerConfig;
 use near_account_id::AccountId;
@@ -111,7 +110,7 @@ pub fn spawn_real_indexer(
             // the next restart.
             let hot_store_path = match near_config.config.store.path.as_deref() {
                 Some(path) => home_dir.join(path),
-                None => home_paths::near_data_dir(&home_dir),
+                None => chain_gateway::near_data_dir(&home_dir),
             };
             near_data_wipe::wipe_near_data_if_requested(
                 &home_dir,

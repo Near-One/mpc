@@ -25,8 +25,9 @@ docs/design/securing-mpc-with-tee/securing-mpc-with-tee.md. Past audits: audits/
    chain, keyshare storage (`keyshare/`, `db.rs`), the migration/backup service
    (`migration_service/`), foreign-chain RPC verification, and the HTTP server
    (`web.rs`).
-   `crates/chain-gateway` holds the NEAR indexer's event subscriber and the
-   transaction sender. `crates/foreign-chain-inspector` and
+   `crates/chain-gateway` holds the NEAR indexer's event subscriber, the
+   transaction sender and the wipe of nearcore's data dir.
+   `crates/foreign-chain-inspector` and
    `crates/foreign-chain-rpc-*` query and parse each foreign chain's RPC
    responses; this is the code a malicious RPC provider reaches.
    `crates/backup-cli` is its counterpart for node migration: the operator's

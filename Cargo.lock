@@ -1845,6 +1845,7 @@ dependencies = [
  "chain-gateway",
  "chain-gateway-test-contract",
  "derive_more 2.1.1",
+ "durable-fs",
  "ed25519-dalek 3.0.0",
  "insta",
  "near-account-id",

@@ -15,7 +15,7 @@ use std::path::{Component, Path};
 /// Cleans any leftover wipe trash, then — if `requested_token` is non-zero and
 /// differs from the last recorded value — records it and wipes the data dir.
 /// Skipped, with a warning, on archival nodes.
-pub(crate) fn wipe_near_data_if_requested(
+pub fn wipe_near_data_if_requested(
     home_dir: &Path,
     hot_store_path: &Path,
     requested_token: u64,
