@@ -1,7 +1,6 @@
 use super::Keyshare;
 use crate::config::AesKey128;
 use crate::db;
-use crate::durable_fs;
 use aes_gcm::{Aes128Gcm, KeyInit};
 use anyhow::Context;
 use mpc_primitives::{EpochId, KeyEventId};

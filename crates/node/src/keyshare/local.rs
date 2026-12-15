@@ -1,7 +1,6 @@
 use super::permanent::{PermanentKeyStorageBackend, StorageIdentifier};
 use crate::config::AesKey128;
 use crate::db;
-use crate::durable_fs;
 use crate::home_paths;
 use aes_gcm::{Aes128Gcm, KeyInit};
 use anyhow::Context;

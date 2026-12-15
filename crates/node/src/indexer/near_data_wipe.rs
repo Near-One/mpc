@@ -9,7 +9,6 @@
 //! interrupted by a crash leaves only the trash behind — which is cleaned on the
 //! next startup.
 
-use crate::durable_fs;
 use crate::home_paths;
 use std::path::{Component, Path};
 

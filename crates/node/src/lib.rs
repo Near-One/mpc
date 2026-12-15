@@ -42,7 +42,6 @@ mod async_testing;
 mod background;
 mod coordinator;
 mod db;
-mod durable_fs;
 mod foreign_chain_policy;
 mod foreign_chain_probe;
 mod foreign_chain_registrar;

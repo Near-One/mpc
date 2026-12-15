@@ -1,4 +1,3 @@
-use crate::durable_fs;
 use crate::home_paths;
 use crate::primitives::ParticipantId;
 use mpc_node_config::ConfigFile;
