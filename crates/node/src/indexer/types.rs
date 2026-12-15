@@ -29,11 +29,28 @@ fn k256_signature_response(
         recovery_id: recovery_id.to_byte(),
     })
 }
-pub trait ChainRespondArgs {}
+#[derive(Clone)]
+pub enum ChainRespondArgs {
+    Signature(contract_args::SignatureRespondArgs),
+    Ckd(contract_args::CKDRespondArgs),
+    VerifyForeignTx(contract_args::VerifyForeignTransactionRespondArgs),
+}
 
-impl ChainRespondArgs for contract_args::SignatureRespondArgs {}
-impl ChainRespondArgs for contract_args::CKDRespondArgs {}
-impl ChainRespondArgs for contract_args::VerifyForeignTransactionRespondArgs {}
+impl From<ChainRespondArgs> for ChainSendTransactionRequest {
+    fn from(respond_args: ChainRespondArgs) -> Self {
+        match respond_args {
+            ChainRespondArgs::Signature(respond_args) => {
+                ChainSendTransactionRequest::Respond(respond_args)
+            }
+            ChainRespondArgs::Ckd(respond_args) => {
+                ChainSendTransactionRequest::CKDRespond(respond_args)
+            }
+            ChainRespondArgs::VerifyForeignTx(respond_args) => {
+                ChainSendTransactionRequest::VerifyForeignTransactionRespond(respond_args)
+            }
+        }
+    }
+}
 
 /// Request to send a transaction to the contract on chain.
 #[derive(Serialize, Debug)]

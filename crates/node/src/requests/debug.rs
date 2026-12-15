@@ -2,7 +2,6 @@ use super::queue::{
     ComputationProgress, FilterLeaderCandidatesForRequest, PendingRequests, QueuedRequest,
     ReadLeaderCandidates,
 };
-use crate::indexer::types::ChainRespondArgs;
 use crate::primitives::ParticipantId;
 use crate::types::Request;
 use near_contract_transport::{BlockCount, BlockHeight};
@@ -14,10 +13,10 @@ use std::sync::{Arc, Mutex};
 const NUM_COMPLETED_REQUESTS_TO_KEEP: usize = 100;
 
 /// A completed request, kept for surfacing on the queue's debug
-/// endpoints (`/debug/signatures`, `/debug/ckds`).
-pub(super) struct CompletedRequest<RequestType, ChainRespondArgsType> {
-    pub request: RequestType,
-    pub progress: Arc<Mutex<ComputationProgress<ChainRespondArgsType>>>,
+/// endpoint (`/debug/requests`).
+pub(super) struct CompletedRequest {
+    pub request: Request,
+    pub progress: Arc<Mutex<ComputationProgress>>,
     pub indexed_block_height: BlockHeight,
     /// The block height at which the request was responded to successfully,
     /// as well as the delay in wall time observed from the indexer.
@@ -25,48 +24,30 @@ pub(super) struct CompletedRequest<RequestType, ChainRespondArgsType> {
 }
 
 /// A buffer of completed requests, surfaced on the queue's debug
-/// endpoints (`/debug/signatures`, `/debug/ckds`). Keeps the most
-/// recent `NUM_COMPLETED_REQUESTS_TO_KEEP` requests.
-pub(super) struct CompletedRequests<RequestType, ChainRespondArgsType> {
+/// endpoint (`/debug/requests`). Keeps the most
+/// recent [`NUM_COMPLETED_REQUESTS_TO_KEEP`] requests.
+#[derive(Default)]
+pub(super) struct CompletedRequests {
     /// Min-heap, so that the oldest requests are at the front to be removed.
-    requests: BinaryHeap<CompletedRequest<RequestType, ChainRespondArgsType>>,
+    requests: BinaryHeap<CompletedRequest>,
 }
 
-impl<RequestType: Request, ChainRespondArgsType> Default
-    for CompletedRequests<RequestType, ChainRespondArgsType>
-{
-    fn default() -> Self {
-        Self {
-            requests: Default::default(),
-        }
-    }
-}
-
-impl<RequestType: Request, ChainRespondArgsType> PartialEq
-    for CompletedRequest<RequestType, ChainRespondArgsType>
-{
+impl PartialEq for CompletedRequest {
     fn eq(&self, other: &Self) -> bool {
         self.indexed_block_height == other.indexed_block_height
             && self.request.get_id() == other.request.get_id()
     }
 }
 
-impl<RequestType: Request, ChainRespondArgsType> Eq
-    for CompletedRequest<RequestType, ChainRespondArgsType>
-{
-}
+impl Eq for CompletedRequest {}
 
-impl<RequestType: Request, ChainRespondArgsType> PartialOrd
-    for CompletedRequest<RequestType, ChainRespondArgsType>
-{
+impl PartialOrd for CompletedRequest {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl<RequestType: Request, ChainRespondArgsType> Ord
-    for CompletedRequest<RequestType, ChainRespondArgsType>
-{
+impl Ord for CompletedRequest {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         (self.indexed_block_height, self.request.get_id())
             .cmp(&(other.indexed_block_height, other.request.get_id()))
@@ -75,13 +56,8 @@ impl<RequestType: Request, ChainRespondArgsType> Ord
     }
 }
 
-impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
-    CompletedRequests<RequestType, ChainRespondArgsType>
-{
-    pub fn add_completed_request(
-        &mut self,
-        request: CompletedRequest<RequestType, ChainRespondArgsType>,
-    ) {
+impl CompletedRequests {
+    pub fn add_completed_request(&mut self, request: CompletedRequest) {
         self.requests.push(request);
         if self.requests.len() > NUM_COMPLETED_REQUESTS_TO_KEEP {
             self.requests.pop();
@@ -89,9 +65,7 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     }
 }
 
-impl<RequestType: Request, ChainRespondArgsType> Debug
-    for CompletedRequest<RequestType, ChainRespondArgsType>
-{
+impl Debug for CompletedRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (leader, attempts) = {
             let progress = self.progress.lock().unwrap();
@@ -99,7 +73,8 @@ impl<RequestType: Request, ChainRespondArgsType> Debug
         };
         write!(
             f,
-            "  [completed] blk {:>10} -> {:<24} id: {} rx: {:<44} tries: {:<2} leader: {:<2}",
+            "  [completed] {:<17} blk {:>10} -> {:<24} id: {} rx: {:<44} tries: {:<2} leader: {:<2}",
+            self.request.get_type(),
             self.indexed_block_height,
             self.completion_delay
                 .map(|(delay_blocks, delay_time)| {
@@ -121,9 +96,7 @@ impl<RequestType: Request, ChainRespondArgsType> Debug
     }
 }
 
-impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
-    QueuedRequest<RequestType, ChainRespondArgsType>
-{
+impl QueuedRequest {
     fn debug_print(
         &self,
         clock: &near_time::Clock,
@@ -135,12 +108,13 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
         let presumed_leader = self.computation_progress.lock().unwrap().presumed_leader;
         write!(
             &mut output,
-            "  {:>11} blk {:>10} -> {:<24} id: {} rx: {:<44} tries: {:<2}",
+            "  {:>11} {:<17} blk {:>10} -> {:<24} id: {} rx: {:<44} tries: {:<2}",
             if current_leader == Some(me) || presumed_leader == Some(me) {
                 "[leader]"
             } else {
                 ""
             },
+            self.request.get_type(),
             self.block_height,
             "?",
             &self.request.get_id().to_string()[0..6],
@@ -177,11 +151,8 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     }
 }
 
-impl<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader> Debug
-    for PendingRequests<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader>
+impl<LeaderReader, IndexerHeightReader> Debug for PendingRequests<LeaderReader, IndexerHeightReader>
 where
-    RequestType: Request + Clone,
-    ChainRespondArgsType: ChainRespondArgs,
     LeaderReader: ReadLeaderCandidates + Debug,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -213,7 +184,7 @@ where
 
         write!(f, "{:?}", self.leader_reader)?;
 
-        writeln!(f, "Recent {}s:", RequestType::get_type())?;
+        writeln!(f, "Recent requests:")?;
         for (_, _, debug_line) in request_lines {
             writeln!(f, "{}", debug_line)?;
         }
@@ -226,33 +197,21 @@ where
 #[expect(non_snake_case)]
 mod tests {
     use super::{BlockCount, BlockHeight, CompletedRequest, CompletedRequests};
-    use crate::types::{CKDRequest, SignatureRequest};
-    use mpc_primitives::domain::DomainId;
-    use near_indexer_primitives::CryptoHash;
-    use near_mpc_contract_interface::call_args as contract_args;
-    use near_mpc_contract_interface::types::{Payload, Tweak};
+    use crate::types::{CKDRequest, Request, SignatureRequest};
     use rand::{RngExt, SeedableRng, rngs::StdRng, seq::SliceRandom};
 
     #[test]
     fn completed_requests__should_keep_the_latest_ckd_requests() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let mut completed =
-            CompletedRequests::<CKDRequest, contract_args::CKDRespondArgs>::default();
+        let mut completed = CompletedRequests::default();
         let mut indices = (0..200).collect::<Vec<_>>();
         indices.shuffle(&mut rng);
 
         // When
         for i in indices {
             completed.add_completed_request(CompletedRequest {
-                request: CKDRequest {
-                    id: CryptoHash(rng.random()).into(),
-                    receipt_id: CryptoHash(rng.random()),
-                    app_public_key: near_mpc_contract_interface::types::CKDAppPublicKey::AppPublicKey("bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6".parse().unwrap()),
-                    app_id: [1u8; 32].into(),
-                    timestamp_nanosec: 0,
-                    domain_id: DomainId::legacy_ecdsa_id(),
-                },
+                request: Request::CKD(CKDRequest::with_random_ids(&mut rng)),
                 progress: Default::default(),
                 indexed_block_height: BlockHeight::new(i),
                 completion_delay: if rng.random::<bool>() {
@@ -283,22 +242,14 @@ mod tests {
     fn completed_requests__should_keep_the_latest_signature_requests() {
         // Given
         let mut rng = StdRng::seed_from_u64(42);
-        let mut completed =
-            CompletedRequests::<SignatureRequest, contract_args::SignatureRespondArgs>::default();
+        let mut completed = CompletedRequests::default();
         let mut indices = (0..200).collect::<Vec<_>>();
         indices.shuffle(&mut rng);
 
         // When
         for i in indices {
             completed.add_completed_request(CompletedRequest {
-                request: SignatureRequest {
-                    id: CryptoHash(rng.random()).into(),
-                    receipt_id: CryptoHash(rng.random()),
-                    payload: Payload::from_legacy_ecdsa([0; 32]),
-                    tweak: Tweak::new([0; 32]),
-                    timestamp_nanosec: Default::default(),
-                    domain: DomainId::legacy_ecdsa_id(),
-                },
+                request: Request::Signature(SignatureRequest::with_random_ids(&mut rng)),
                 progress: Default::default(),
                 indexed_block_height: BlockHeight::new(i),
                 completion_delay: if rng.random::<bool>() {
@@ -322,6 +273,41 @@ mod tests {
         assert_eq!(
             kept_indices,
             (100..200).map(BlockHeight::new).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn completed_requests__should_keep_the_latest_requests_across_request_types() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let mut completed = CompletedRequests::default();
+        completed.add_completed_request(CompletedRequest {
+            request: Request::CKD(CKDRequest::with_random_ids(&mut rng)),
+            progress: Default::default(),
+            indexed_block_height: BlockHeight::new(0),
+            completion_delay: None,
+        });
+
+        // When
+        for i in 1..=200 {
+            completed.add_completed_request(CompletedRequest {
+                request: Request::Signature(SignatureRequest::with_random_ids(&mut rng)),
+                progress: Default::default(),
+                indexed_block_height: BlockHeight::new(i),
+                completion_delay: None,
+            });
+        }
+
+        // Then
+        let mut kept_heights = completed
+            .requests
+            .iter()
+            .map(|r| r.indexed_block_height)
+            .collect::<Vec<_>>();
+        kept_heights.sort_unstable();
+        assert_eq!(
+            kept_heights,
+            (101..=200).map(BlockHeight::new).collect::<Vec<_>>()
         );
     }
 }

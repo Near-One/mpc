@@ -3,15 +3,17 @@ use crate::indexer::types::ChainRespondArgs;
 use crate::network::liveness::ReadFirstHandIndexerHeights;
 use crate::primitives::ParticipantId;
 use crate::requests::metrics;
-use crate::types::{self, Request, RequestId, RequestsUpdate};
+use crate::types::{Request, RequestId, RequestType, RequestsUpdate};
 use chain_gateway::event_subscriber::recent_blocks_tracker::BlockStatusHandle;
 use k256::sha2::Sha256;
 use near_contract_transport::{BlockCount, BlockHeight};
 use near_indexer_primitives::CryptoHash;
 use near_time::Duration;
 use sha3::Digest;
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
+use std::iter;
 use std::sync::{Arc, Mutex, Weak};
 use time::ext::InstantExt as _;
 
@@ -23,10 +25,7 @@ pub trait ReadLeaderCandidates {
 
 pub trait FilterLeaderCandidatesForRequest {
     /// Returns an empty set if no participant can lead `request` at the moment.
-    fn filter_leader_candidates_for_request<R: Request>(
-        &self,
-        request: &R,
-    ) -> HashSet<ParticipantId>;
+    fn filter_leader_candidates_for_request(&self, request: &Request) -> HashSet<ParticipantId>;
 }
 
 /// The minimum time that must elapse before we'll consider each request for another attempt.
@@ -70,7 +69,7 @@ const MAX_LEADER_FAILOVER_DEPTH: usize = 4;
 ///    the queue will adapt to the new state and attempt to find new leaders for the requests.
 ///  - If a request is too old so that it would have timed out on chain, it will be
 ///    discarded.
-pub struct PendingRequests<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader> {
+pub struct PendingRequests<LeaderReader, IndexerHeightReader> {
     pub(super) clock: near_time::Clock,
 
     /// All participants in the network, regardless of whether they are online.
@@ -79,13 +78,14 @@ pub struct PendingRequests<RequestType, ChainRespondArgsType, LeaderReader, Inde
 
     /// Map from request ID to the request. Successful and expired requests are removed
     /// from this map. This is the "queue".
-    pub(super) requests: HashMap<RequestId, QueuedRequest<RequestType, ChainRespondArgsType>>,
+    pub(super) requests: HashMap<RequestId, QueuedRequest>,
+    request_count_per_type: HashMap<RequestType, u64>,
 
     pub(super) leader_reader: LeaderReader,
     pub(super) indexer_height_reader: IndexerHeightReader,
 
     /// Recently completed requests, for debugging purposes only.
-    pub(super) recently_completed_requests: CompletedRequests<RequestType, ChainRespondArgsType>,
+    pub(super) recently_completed_requests: CompletedRequests,
 }
 
 /// All [`IndexedRespondTx`]s observed for one queued request, across the chain's forks.
@@ -165,8 +165,8 @@ enum AggregateResponseStatus {
 }
 
 /// The state of a single request in the queue.
-pub(super) struct QueuedRequest<RequestType, ChainRespondArgsType> {
-    pub request: RequestType,
+pub(super) struct QueuedRequest {
+    pub request: Request,
 
     /// Finality status of the block the request was included in.
     status: BlockStatusHandle,
@@ -190,32 +190,33 @@ pub(super) struct QueuedRequest<RequestType, ChainRespondArgsType> {
     ///    recomputations;
     ///  - To determine when to retry after the response is submitted to chain;
     ///  - For debugging and monitoring.
-    pub computation_progress: Arc<Mutex<ComputationProgress<ChainRespondArgsType>>>,
+    pub computation_progress: Arc<Mutex<ComputationProgress>>,
 
     /// The current attempt to generate the request. This is weak to detect if the attempt has
     /// completed.
-    pub active_attempt: Weak<GenerationAttempt<RequestType, ChainRespondArgsType>>,
+    pub active_attempt: Weak<GenerationAttempt>,
 
     /// The time that the request was indexed.
     pub time_indexed: near_time::Instant,
 }
 
 /// Struct given to the response generation code.
-pub struct GenerationAttempt<RequestType, ChainRespondArgsType> {
+pub struct GenerationAttempt {
     /// The request we should attempt to generate for.
-    pub request: RequestType,
+    pub request: Request,
     /// The progress of the computation. Writable and survives multiple attempts.
-    pub computation_progress: Arc<Mutex<ComputationProgress<ChainRespondArgsType>>>,
+    pub computation_progress: Arc<Mutex<ComputationProgress>>,
 }
 
 /// Progress that persists across attempts.
-pub struct ComputationProgress<ChainRespondArgsType> {
+#[derive(Default)]
+pub struct ComputationProgress {
     /// Number of attempts that have been made to generate the request.
     /// This is used to abort after too many attempts.
     pub attempts: u64,
     /// The computed response, if any. This is used to prevent unnecessary recomputation,
     /// if all that's needed is to submit the response to chain.
-    pub computed_response: Option<ChainRespondArgsType>,
+    pub computed_response: Option<ChainRespondArgs>,
     /// The participant we most recently presumed to be leading the request (ourselves once
     /// we lead, possibly as a backup). Kept for debugging.
     pub presumed_leader: Option<ParticipantId>,
@@ -224,24 +225,13 @@ pub struct ComputationProgress<ChainRespondArgsType> {
     pub last_response_submission: Option<near_time::Instant>,
 }
 
-impl<ChainRespondArgsType: ChainRespondArgs> Default for ComputationProgress<ChainRespondArgsType> {
-    fn default() -> Self {
-        Self {
-            attempts: Default::default(),
-            computed_response: Default::default(),
-            presumed_leader: Default::default(),
-            last_response_submission: Default::default(),
-        }
-    }
-}
-
 enum ComputationProgressStatus {
     NewAttempt,
     Pending,
     MaxAttemptsExceeded,
 }
 
-impl<ChainRespondArgsType: ChainRespondArgs> ComputationProgress<ChainRespondArgsType> {
+impl ComputationProgress {
     /// If [`Self::attempts`] is less than `max_attempts`, then increments
     /// [`Self::attempts`] by one and returns [`ComputationProgressStatus::NewAttempt`].
     /// Otherwise returns [`ComputationProgressStatus::MaxAttemptsExceeded`] or
@@ -265,12 +255,10 @@ impl<ChainRespondArgsType: ChainRespondArgs> ComputationProgress<ChainRespondArg
     }
 }
 
-impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
-    QueuedRequest<RequestType, ChainRespondArgsType>
-{
+impl QueuedRequest {
     pub fn new(
         clock: &near_time::Clock,
-        request: RequestType,
+        request: Request,
         block_height: BlockHeight,
         status: BlockStatusHandle,
         all_participants: &[ParticipantId],
@@ -400,18 +388,14 @@ impl<RequestType: Request, ChainRespondArgsType: ChainRespondArgs>
     fn add_indexed_respond_tx(&mut self, indexed_respond_tx: IndexedRespondTx) {
         self.indexed_respond_txs.add(indexed_respond_tx)
     }
-}
 
-impl<RequestType: Request + Clone, ChainRespondArgsType: ChainRespondArgs>
-    QueuedRequest<RequestType, ChainRespondArgsType>
-{
     fn process(
         &mut self,
         my_participant_id: ParticipantId,
         leader_candidates: &HashSet<ParticipantId>,
         cutoff_block: BlockHeight,
         now: near_time::Instant,
-    ) -> RequestStatus<RequestType, ChainRespondArgsType> {
+    ) -> RequestStatus {
         if !self.update_next_check_due(now) {
             return RequestStatus::Wait("check not due");
         }
@@ -481,7 +465,7 @@ impl<RequestType: Request + Clone, ChainRespondArgsType: ChainRespondArgs>
                             tracing::info!(target: "request", rank, "attempting request as failover leader");
                             metrics::MPC_FAILOVER_LEADER_ATTEMPTS_TOTAL
                                 .with_label_values(&[
-                                    &RequestType::get_type().to_string(),
+                                    &self.request.get_type().to_string(),
                                     &rank.to_string(),
                                 ])
                                 .inc();
@@ -504,10 +488,10 @@ enum LeaderDecision {
     Wait(&'static str),
 }
 
-enum RequestStatus<RequestType, ChainRespondArgsType> {
+enum RequestStatus {
     Drop(DropReason),
     Wait(&'static str),
-    Attempt(Arc<GenerationAttempt<RequestType, ChainRespondArgsType>>),
+    Attempt(Arc<GenerationAttempt>),
     Resolve {
         received_at: near_time::Instant,
         block_height: BlockHeight,
@@ -535,13 +519,7 @@ impl DropReason {
     }
 }
 
-impl<
-    RequestType: Request,
-    ChainRespondArgsType: ChainRespondArgs,
-    LeaderReader,
-    IndexerHeightReader,
-> PendingRequests<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader>
-{
+impl<LeaderReader, IndexerHeightReader> PendingRequests<LeaderReader, IndexerHeightReader> {
     pub fn new(
         clock: near_time::Clock,
         all_participants: Vec<ParticipantId>,
@@ -554,6 +532,7 @@ impl<
             all_participants,
             my_participant_id,
             requests: HashMap::new(),
+            request_count_per_type: count_per_type(iter::empty()),
             leader_reader,
             indexer_height_reader,
             recently_completed_requests: CompletedRequests::default(),
@@ -561,47 +540,57 @@ impl<
     }
 }
 
-impl<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader>
-    PendingRequests<RequestType, ChainRespondArgsType, LeaderReader, IndexerHeightReader>
+impl<LeaderReader, IndexerHeightReader> PendingRequests<LeaderReader, IndexerHeightReader>
 where
-    RequestType: Request + Clone,
-    ChainRespondArgsType: ChainRespondArgs,
     LeaderReader: ReadLeaderCandidates,
     IndexerHeightReader: ReadFirstHandIndexerHeights,
 {
     /// This must be called for every block that comes from the indexer.
     /// These are the requests successfully submitted in the block, and the
     /// completed_requests are the requests whose responses are included in the block.
-    pub(crate) fn notify_new_block(&mut self, update: RequestsUpdate<RequestType>) {
-        let request_type_label = RequestType::get_type().to_string();
-        let mpc_pending_queue_responses_indexed =
-            metrics::MPC_PENDING_REQUESTS_QUEUE_RESPONSES_INDEXED_TOTAL
-                .with_label_values(&[request_type_label.as_str()]);
-        let mpc_pending_requests_queue_requests_indexed =
-            metrics::MPC_PENDING_REQUESTS_QUEUE_REQUESTS_INDEXED_TOTAL
-                .with_label_values(&[request_type_label.as_str()]);
-        let RequestsUpdate::<RequestType> {
+    pub(crate) fn notify_new_block(&mut self, update: RequestsUpdate) {
+        let RequestsUpdate {
             requests,
             completed_requests,
             block_status,
             block_height,
         } = update;
 
-        mpc_pending_requests_queue_requests_indexed.inc_by(requests.len() as u64);
+        for (request_type, requests_indexed) in
+            count_per_type(requests.iter().map(Request::get_type))
+        {
+            metrics::MPC_PENDING_REQUESTS_QUEUE_REQUESTS_INDEXED_TOTAL
+                .with_label_values(&[request_type.to_string().as_str()])
+                .inc_by(requests_indexed);
+        }
+        for (request_type, responses_indexed) in count_per_type(
+            completed_requests
+                .iter()
+                .map(|request_id| request_id.get_type()),
+        ) {
+            metrics::MPC_PENDING_REQUESTS_QUEUE_RESPONSES_INDEXED_TOTAL
+                .with_label_values(&[request_type.to_string().as_str()])
+                .inc_by(responses_indexed);
+        }
         let now = self.clock.now();
         for request in requests {
-            self.requests
-                .entry(request.get_id())
-                .or_insert(QueuedRequest::new(
-                    &self.clock,
-                    request.clone(),
-                    block_height,
-                    block_status.clone(),
-                    &self.all_participants,
-                    now,
-                ));
+            let Entry::Vacant(vacant_entry) = self.requests.entry(request.get_id()) else {
+                continue;
+            };
+            vacant_entry.insert(QueuedRequest::new(
+                &self.clock,
+                request.clone(),
+                block_height,
+                block_status.clone(),
+                &self.all_participants,
+                now,
+            ));
+            let request_count = self
+                .request_count_per_type
+                .entry(request.get_type())
+                .or_default();
+            *request_count = request_count.saturating_add(1);
         }
-        mpc_pending_queue_responses_indexed.inc_by(completed_requests.len() as u64);
         let indexed_respond_tx = IndexedRespondTx {
             block_status: block_status.clone(),
             received_at: now,
@@ -613,7 +602,7 @@ where
                 .and_modify(|queued_request| {
                     queued_request.add_indexed_respond_tx(indexed_respond_tx.clone());
                     metrics::MPC_PENDING_REQUESTS_QUEUE_MATCHING_RESPONSES_INDEXED_TOTAL
-                        .with_label_values(&[request_type_label.as_str()])
+                        .with_label_values(&[request_id.get_type().to_string().as_str()])
                         .inc();
                 });
         }
@@ -627,10 +616,7 @@ where
     ///    subject to a throttle of once per CHECK_EACH_REQUEST_INTERVAL.
     ///  - The generation is successful, and the time that the response is submitted to
     ///    the chain has been written to the [`ComputationProgress`].
-    pub fn get_requests_to_attempt(
-        &mut self,
-    ) -> Vec<Arc<GenerationAttempt<RequestType, ChainRespondArgsType>>> {
-        let request_type_label = RequestType::get_type().to_string();
+    pub fn get_requests_to_attempt(&mut self) -> Vec<Arc<GenerationAttempt>> {
         let now = self.clock.now();
 
         let my_indexer_height = self
@@ -663,10 +649,11 @@ where
         let leader_candidates = self.leader_reader.read_leader_candidates();
         tracing::debug!(target: "request", "Leader candidates: {:?}", leader_candidates);
         for (id, request) in &mut self.requests {
+            let request_type = request.request.get_type();
             let _span = tracing::debug_span!(
                 target: "request",
                 "process_request",
-                request_type = %RequestType::get_type(),
+                request_type = %request_type,
                 request_id = %request.request.get_id(),
                 block_height = %request.block_height,
             )
@@ -677,7 +664,7 @@ where
                 && let Some(chain) = request.request.get_foreign_chain()
             {
                 metrics::MPC_NUM_REQUESTS_WITHOUT_REFINED_LEADER_TOTAL
-                    .with_label_values(&[request_type_label.as_str(), chain.label()])
+                    .with_label_values(&[request_type.to_string().as_str(), chain.label()])
                     .inc();
             }
             match request.process(
@@ -688,7 +675,7 @@ where
             ) {
                 RequestStatus::Drop(reason) => {
                     tracing::debug!(target: "request", reason = %reason, "removing request");
-                    if matches!(RequestType::get_type(), types::RequestType::Signature) {
+                    if request_type == RequestType::Signature {
                         metrics::MPC_CLUSTER_FAILED_SIGNATURES_COUNT
                             .with_label_values(&[reason.metric_label()])
                             .inc();
@@ -705,7 +692,8 @@ where
                     received_at,
                     block_height,
                 } => {
-                    let mpc_pending_queue_finalized_responses =
+                    let request_type_label = request_type.to_string();
+                    let queue_finalized_responses_indexed =
                         metrics::MPC_PENDING_REQUESTS_QUEUE_FINALIZED_RESPONSES_INDEXED_TOTAL
                             .with_label_values(&[request_type_label.as_str()]);
                     let request_response_latency_blocks =
@@ -714,7 +702,7 @@ where
                     let request_response_latency_seconds =
                         metrics::MPC_REQUEST_RESPONSE_LATENCY_SECONDS
                             .with_label_values(&[request_type_label.as_str()]);
-                    mpc_pending_queue_finalized_responses.inc();
+                    queue_finalized_responses_indexed.inc();
                     // Response block ≥ request block by construction; `None` means a reorg or a bug.
                     let latency_blocks = block_height
                         .blocks_since(request.block_height)
@@ -743,6 +731,11 @@ where
         }
         for (id, removal) in requests_to_remove {
             if let Some(request) = self.requests.remove(&id) {
+                let request_count = self
+                    .request_count_per_type
+                    .entry(request.request.get_type())
+                    .or_default();
+                *request_count = request_count.saturating_sub(1);
                 let completion_delay = match removal {
                     Removal::Dropped => None,
                     Removal::Resolved {
@@ -759,16 +752,31 @@ where
                     });
             }
         }
-        let mpc_pending_requests_queue_size = metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
-            .with_label_values(&[request_type_label.as_str()]);
-        let mpc_pending_requests_queue_attempts_generated =
+        for (request_type, request_count) in &self.request_count_per_type {
+            metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
+                .with_label_values(&[request_type.to_string().as_str()])
+                .set(i64::try_from(*request_count).unwrap_or(i64::MAX));
+        }
+        for (request_type, attempts_generated) in
+            count_per_type(result.iter().map(|attempt| attempt.request.get_type()))
+        {
             metrics::MPC_PENDING_REQUESTS_QUEUE_ATTEMPTS_GENERATED_TOTAL
-                .with_label_values(&[request_type_label.as_str()]);
-
-        mpc_pending_requests_queue_size.set(self.requests.len() as i64);
-        mpc_pending_requests_queue_attempts_generated.inc_by(result.len() as u64);
+                .with_label_values(&[request_type.to_string().as_str()])
+                .inc_by(attempts_generated);
+        }
         result
     }
+}
+
+fn count_per_type(request_types: impl Iterator<Item = RequestType>) -> HashMap<RequestType, u64> {
+    let mut type_counts: HashMap<RequestType, u64> = RequestType::ALL
+        .map(|request_type| (request_type, 0))
+        .into();
+    for request_type in request_types {
+        let type_count = type_counts.entry(request_type).or_default();
+        *type_count = type_count.saturating_add(1);
+    }
+    type_counts
 }
 
 #[cfg(test)]
@@ -782,21 +790,24 @@ mod tests {
     use crate::network::liveness::testing::MockLivenessReader;
     use crate::primitives::ParticipantId;
     use crate::requests::leader_selection::LeaderCandidateReader;
+    use crate::requests::metrics;
     use crate::requests::queue::{
         CHECK_EACH_REQUEST_INTERVAL, LEADER_FAILOVER_INTERVAL,
         MAX_ATTEMPTS_PER_REQUEST_AS_FAILOVER_LEADER, MAX_ATTEMPTS_PER_REQUEST_AS_LEADER,
         MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE, REQUEST_EXPIRATION_BLOCKS,
     };
     use crate::tests;
-    use crate::types::{Request, RequestId, RequestsUpdate, SignatureId, SignatureRequest};
+    use crate::types::{
+        CKDRequest, Request, RequestId, RequestType, RequestsUpdate, SignatureRequest,
+        VerifyForeignTxRequest,
+    };
     use chain_gateway::event_subscriber::recent_blocks_tracker::RecentBlocksTracker;
     use chain_gateway::event_subscriber::recent_blocks_tracker::test_utils::{
         TestBlock, TestBlockMaker,
     };
     use mpc_primitives::domain::DomainId;
     use near_indexer_primitives::CryptoHash;
-    use near_mpc_contract_interface::call_args as contract_args;
-    use near_mpc_contract_interface::types::{Payload, Tweak};
+    use near_mpc_contract_interface::types as dtos;
     use near_time::{Duration, FakeClock};
     use std::collections::{BTreeMap, HashSet};
     use std::sync::{Arc, Mutex};
@@ -809,26 +820,15 @@ mod tests {
         participants: &[ParticipantId],
         desired_leader_order: &[usize],
         rng: &mut impl rand::RngExt,
-    ) -> TestRequest {
+    ) -> Request {
         let desired_leader_order = desired_leader_order
             .iter()
             .map(|i| participants[*i])
             .collect::<Vec<_>>();
         loop {
-            let request = SignatureRequest {
-                id: CryptoHash(rng.random()).into(),
-                // All other fields are irrelevant for the test.
-                receipt_id: CryptoHash([0; 32]),
-                payload: Payload::from_legacy_ecdsa([0; 32]),
-                timestamp_nanosec: 0,
-                tweak: Tweak::new([0; 32]),
-                domain: DomainId::legacy_ecdsa_id(),
-            };
+            let request = Request::Signature(SignatureRequest::with_random_ids(rng));
             let leader_selection_order =
-                QueuedRequest::<SignatureRequest, TestRequestRespondArgs>::leader_selection_order(
-                    participants,
-                    request.get_id(),
-                );
+                QueuedRequest::leader_selection_order(participants, request.get_id());
             if leader_selection_order.starts_with(&desired_leader_order) {
                 return request;
             }
@@ -843,10 +843,8 @@ mod tests {
         a == b
     }
 
-    type TestRequest = SignatureRequest;
-    type TestRequestRespondArgs = contract_args::SignatureRespondArgs;
     type TestPendingRequests<L = LeaderCandidateReader<Arc<MockLivenessReader>>> =
-        PendingRequests<TestRequest, TestRequestRespondArgs, L, Arc<MockLivenessReader>>;
+        PendingRequests<L, Arc<MockLivenessReader>>;
 
     struct TestSetup {
         clock: FakeClock,
@@ -854,7 +852,7 @@ mod tests {
         network_api: Arc<MockLivenessReader>,
         head: Arc<TestBlock>,
         fork: Option<Arc<TestBlock>>,
-        requests_to_submit: Vec<TestRequest>,
+        requests_to_submit: Vec<Request>,
         responses_to_submit: Vec<RequestId>,
         rng: rand::rngs::StdRng,
         /// Test-side counterpart to the shared tracker that mpc_client owns in production.
@@ -937,14 +935,14 @@ mod tests {
             }
         }
 
-        fn add_request_leader(&mut self) -> TestRequest {
+        fn add_request_leader(&mut self) -> Request {
             let request =
                 make_request(&self.participant_ids, &[TestSetup::MY_INDEX], &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
 
-        fn add_request_follower(&mut self) -> TestRequest {
+        fn add_request_follower(&mut self) -> Request {
             let n = self.participant_ids.len();
             let r = <rand::rngs::StdRng as rand::RngExt>::random_range(&mut self.rng, 0..n - 1);
             let leader_idx = if r >= TestSetup::MY_INDEX { r + 1 } else { r };
@@ -953,14 +951,14 @@ mod tests {
             request
         }
 
-        fn add_request_leader_order(&mut self, leader_order: &[usize]) -> TestRequest {
+        fn add_request_leader_order(&mut self, leader_order: &[usize]) -> Request {
             let request = make_request(&self.participant_ids, leader_order, &mut self.rng);
             self.requests_to_submit.push(request.clone());
             request
         }
 
-        fn add_indexed_respond_tx(&mut self, signature_id: SignatureId) {
-            self.responses_to_submit.push(signature_id.into());
+        fn add_indexed_respond_tx(&mut self, request_id: RequestId) {
+            self.responses_to_submit.push(request_id);
         }
 
         /// Highest block height across all known heads. Each new block (canonical or fork)
@@ -1047,7 +1045,7 @@ mod tests {
         // Then: req1 is not attempted because we're not the leader. req2 is attempted.
         let to_attempt1 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt1.len(), 1);
-        assert_eq!(to_attempt1[0].request.id, req2.id);
+        assert_eq!(to_attempt1[0].request.get_id(), req2.get_id());
 
         // Then: `get_requests_to_attempt()` does not return the same request again
         // Another attempt should not be issued while the first one is still ongoing.
@@ -1062,7 +1060,7 @@ mod tests {
         // Then: req3 should be attempted, while request 4 should be ignored, as we're not leader.
         let to_attempt2 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt2.len(), 1);
-        assert_eq!(to_attempt2[0].request.id, req3.id);
+        assert_eq!(to_attempt2[0].request.get_id(), req3.get_id());
 
         // Then: `get_requests_to_attempt()` does not return the same request again
         // Another attempt should not be issued while the first one is still ongoing.
@@ -1078,7 +1076,7 @@ mod tests {
         setup.advance_clock(CHECK_EACH_REQUEST_INTERVAL);
         let to_attempt3 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt3.len(), 1);
-        assert_eq!(to_attempt3[0].request.id, req2.id);
+        assert_eq!(to_attempt3[0].request.get_id(), req2.get_id());
     }
 
     #[test_log::test]
@@ -1090,7 +1088,7 @@ mod tests {
         setup.update(&mut pending_requests);
         let to_attempt1 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt1.len(), 1);
-        assert_eq!(to_attempt1[0].request.id, req.id);
+        assert_eq!(to_attempt1[0].request.get_id(), req.get_id());
 
         // When: the attempt records that a response has been submitted to the chain,
         // but the chain has not yet acknowledged it.
@@ -1109,11 +1107,11 @@ mod tests {
         setup.advance_clock(MAX_LATENCY_BEFORE_EXPECTING_TRANSACTION_TO_FINALIZE);
         let to_attempt2 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt2.len(), 1);
-        assert_eq!(to_attempt2[0].request.id, req.id);
+        assert_eq!(to_attempt2[0].request.get_id(), req.get_id());
 
         // When: the response now lands on the canonical chain, but is not yet final.
         drop(to_attempt2);
-        setup.add_indexed_respond_tx(req.id);
+        setup.add_indexed_respond_tx(req.get_id());
         setup.update(&mut pending_requests);
 
         // Then: we do NOT re-attempt — the response is on the canonical chain, so we wait for
@@ -1139,12 +1137,12 @@ mod tests {
         setup.update(&mut pending_requests);
         let to_attempt1 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt1.len(), 1);
-        assert_eq!(to_attempt1[0].request.id, req.id);
+        assert_eq!(to_attempt1[0].request.get_id(), req.get_id());
         drop(to_attempt1);
 
         // When: a response lands in a canonical block.
         setup.advance_clock(CHECK_EACH_REQUEST_INTERVAL);
-        setup.add_indexed_respond_tx(req.id);
+        setup.add_indexed_respond_tx(req.get_id());
         setup.update(&mut pending_requests);
 
         // And: the chain forks and the new fork becomes canonical, leaving the response block
@@ -1156,7 +1154,7 @@ mod tests {
         setup.advance_clock(CHECK_EACH_REQUEST_INTERVAL);
         let to_attempt2 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt2.len(), 1);
-        assert_eq!(to_attempt2[0].request.id, req.id);
+        assert_eq!(to_attempt2[0].request.get_id(), req.get_id());
     }
 
     #[test_log::test]
@@ -1172,7 +1170,7 @@ mod tests {
         for i in 0..MAX_ATTEMPTS_PER_REQUEST_AS_LEADER {
             let to_attempt = pending_requests.get_requests_to_attempt();
             assert_eq!(to_attempt.len(), 1);
-            assert_eq!(to_attempt[0].request.id, req1.id);
+            assert_eq!(to_attempt[0].request.get_id(), req1.get_id());
             assert_eq!(
                 to_attempt[0].computation_progress.lock().unwrap().attempts,
                 i + 1
@@ -1200,7 +1198,7 @@ mod tests {
         // Then: The first request expired, so only the second one is returned.
         let to_attempt1 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt1.len(), 1);
-        assert_eq!(to_attempt1[0].request.id, req2.id);
+        assert_eq!(to_attempt1[0].request.get_id(), req2.get_id());
 
         // When: we set participants to a newer height, expiring the second request as well;
         drop(to_attempt1);
@@ -1217,7 +1215,7 @@ mod tests {
         // Then: we should attempt it
         let to_attempt2 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt2.len(), 1);
-        assert_eq!(to_attempt2[0].request.id, req3.id);
+        assert_eq!(to_attempt2[0].request.get_id(), req3.get_id());
 
         // When: we drop the attempt and have a fork in the chain
         // When: Add a new request in a different fork that becomes the canonical chain.
@@ -1229,7 +1227,7 @@ mod tests {
         // Then: Req3 is now on a non-canonical fork so should not be attempted.
         let to_attempt3 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt3.len(), 1);
-        assert_eq!(to_attempt3[0].request.id, req4.id);
+        assert_eq!(to_attempt3[0].request.get_id(), req4.get_id());
 
         // When: Bring req3's block back to canonical;
         drop(to_attempt3);
@@ -1298,7 +1296,7 @@ mod tests {
         setup.update(&mut pending_requests);
         let to_attempt2 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt2.len(), 1);
-        assert_eq!(to_attempt2[0].request.id, req4.id);
+        assert_eq!(to_attempt2[0].request.get_id(), req4.get_id());
 
         drop(to_attempt2);
         setup.advance_clock(CHECK_EACH_REQUEST_INTERVAL);
@@ -1318,8 +1316,8 @@ mod tests {
         // Node 0 actually manages to complete req1 and req4 somehow. Node 1 should not retry
         // these anymore.
         drop(to_attempt3);
-        setup.add_indexed_respond_tx(req1.id);
-        setup.add_indexed_respond_tx(req4.id);
+        setup.add_indexed_respond_tx(req1.get_id());
+        setup.add_indexed_respond_tx(req4.get_id());
         setup.update(&mut pending_requests);
         setup.update(&mut pending_requests);
         setup.update(&mut pending_requests);
@@ -1327,7 +1325,7 @@ mod tests {
 
         let to_attempt4 = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt4.len(), 1);
-        assert_eq!(to_attempt4[0].request.id, req2.id);
+        assert_eq!(to_attempt4[0].request.get_id(), req2.get_id());
     }
 
     #[test]
@@ -1375,7 +1373,7 @@ mod tests {
         assert_eq!(attempts_initially.len(), 0);
         assert_eq!(attempts_before_slot.len(), 0);
         assert_eq!(attempts_at_slot.len(), 1);
-        assert_eq!(attempts_at_slot[0].request.id, req.id);
+        assert_eq!(attempts_at_slot[0].request.get_id(), req.get_id());
         assert_eq!(
             attempts_at_slot[0]
                 .computation_progress
@@ -1403,7 +1401,10 @@ mod tests {
         // Then
         assert_eq!(attempts_after_one_interval.len(), 0);
         assert_eq!(attempts_after_two_intervals.len(), 1);
-        assert_eq!(attempts_after_two_intervals[0].request.id, req.id);
+        assert_eq!(
+            attempts_after_two_intervals[0].request.get_id(),
+            req.get_id()
+        );
     }
 
     #[test_log::test]
@@ -1421,7 +1422,7 @@ mod tests {
 
         // Then
         assert_eq!(attempts_at_secondary_slot.len(), 1);
-        assert_eq!(attempts_at_secondary_slot[0].request.id, req.id);
+        assert_eq!(attempts_at_secondary_slot[0].request.get_id(), req.get_id());
     }
 
     #[test_log::test]
@@ -1472,7 +1473,7 @@ mod tests {
 
         // When
         setup.advance_clock(LEADER_FAILOVER_INTERVAL / 2);
-        setup.add_indexed_respond_tx(req.id);
+        setup.add_indexed_respond_tx(req.get_id());
         setup.update(&mut pending_requests);
         setup.advance_clock(LEADER_FAILOVER_INTERVAL);
         let attempts_past_slot = pending_requests.get_requests_to_attempt();
@@ -1492,7 +1493,7 @@ mod tests {
         // When: we are lagging behind
         setup.advance_clock(Duration::microseconds(2432123));
         // When: we have a response in the subsequent block
-        setup.add_indexed_respond_tx(req1.id);
+        setup.add_indexed_respond_tx(req1.get_id());
         setup.update(&mut pending_requests);
         setup.advance_clock(Duration::seconds(1));
         // When: we finalize request and response
@@ -1537,7 +1538,7 @@ mod tests {
         // Then: request is NOT expired (returned by get_requests_to_attempt)
         let to_attempt = pending_requests.get_requests_to_attempt();
         assert_eq!(to_attempt.len(), 1);
-        assert_eq!(to_attempt[0].request.id, req1.id);
+        assert_eq!(to_attempt[0].request.get_id(), req1.get_id());
     }
 
     #[test_log::test]
@@ -1633,9 +1634,9 @@ mod tests {
     }
 
     impl FilterLeaderCandidatesForRequest for TestLeaderCandidates {
-        fn filter_leader_candidates_for_request<R: Request>(
+        fn filter_leader_candidates_for_request(
             &self,
-            _request: &R,
+            _request: &Request,
         ) -> HashSet<ParticipantId> {
             self.leader_candidates.lock().unwrap().clone()
         }
@@ -1667,7 +1668,7 @@ mod tests {
 
         // Then
         assert_eq!(to_attempt.len(), 1);
-        assert_eq!(to_attempt[0].request.id, req.id);
+        assert_eq!(to_attempt[0].request.get_id(), req.get_id());
     }
 
     #[test_log::test]
@@ -1694,6 +1695,152 @@ mod tests {
 
         // Then
         assert_eq!(to_attempt.len(), 1);
-        assert_eq!(to_attempt[0].request.id, req.id);
+        assert_eq!(to_attempt[0].request.get_id(), req.get_id());
+    }
+
+    #[test]
+    fn get_requests_to_attempt__should_attempt_requests_of_all_types() {
+        // Given
+        let (mut pending_requests, _setup, requests) =
+            pending_requests_with_one_request_of_each_type();
+
+        // When
+        let to_attempt = pending_requests.get_requests_to_attempt();
+
+        // Then
+        let attempted_ids: HashSet<RequestId> = to_attempt
+            .iter()
+            .map(|attempt| attempt.request.get_id())
+            .collect();
+        let expected_ids: HashSet<RequestId> = requests.iter().map(Request::get_id).collect();
+        assert_eq!(attempted_ids, expected_ids);
+    }
+
+    #[test]
+    fn pending_requests_debug__should_list_the_requests_of_all_types() {
+        // Given
+        let (pending_requests, _setup, requests) = pending_requests_with_one_request_of_each_type();
+
+        // When
+        let debug = format!("{:?}", pending_requests);
+
+        // Then
+        let listed_types_and_id_prefixes: HashSet<(String, String)> = debug
+            .lines()
+            .filter_map(|line| {
+                let (before_block, _) = line.split_once(" blk ")?;
+                let (_, after_id) = line.split_once(" id: ")?;
+                let request_type = before_block.split_whitespace().last()?;
+                Some((request_type.to_string(), after_id[..6].to_string()))
+            })
+            .collect();
+        let expected_types_and_id_prefixes: HashSet<(String, String)> = requests
+            .iter()
+            .map(|request| {
+                (
+                    request.get_type().to_string(),
+                    request.get_id().to_string()[..6].to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(listed_types_and_id_prefixes, expected_types_and_id_prefixes);
+    }
+
+    #[test]
+    fn pending_requests_debug__should_print_the_heading_after_the_leader_reader() {
+        // Given
+        let (pending_requests, _setup) =
+            TestSetup::with_leader_reader(TestLeaderCandidates::new(HashSet::new()));
+
+        // When
+        let debug = format!("{:?}", pending_requests);
+
+        // Then
+        assert_eq!(
+            debug,
+            format!("{:?}Recent requests:\n", pending_requests.leader_reader)
+        );
+    }
+
+    #[test]
+    fn pending_requests__should_report_the_requests_of_each_type_in_its_metrics() {
+        // Given
+        let (mut pending_requests, mut setup, _requests) =
+            pending_requests_with_one_request_of_each_type();
+        setup.add_request_leader();
+        setup.add_request_leader();
+
+        // When
+        setup.update(&mut pending_requests);
+        pending_requests.get_requests_to_attempt();
+
+        // Then
+        let reported = |request_type: RequestType| {
+            let request_type_label = request_type.to_string();
+            (
+                metrics::MPC_PENDING_REQUESTS_QUEUE_REQUESTS_INDEXED_TOTAL
+                    .with_label_values(&[request_type_label.as_str()])
+                    .get(),
+                metrics::MPC_PENDING_REQUESTS_QUEUE_SIZE
+                    .with_label_values(&[request_type_label.as_str()])
+                    .get(),
+                metrics::MPC_PENDING_REQUESTS_QUEUE_ATTEMPTS_GENERATED_TOTAL
+                    .with_label_values(&[request_type_label.as_str()])
+                    .get(),
+            )
+        };
+        // The metrics are process global: the counts are exact because nextest runs each test
+        // in its own process.
+        assert_eq!(
+            [
+                reported(RequestType::Signature),
+                reported(RequestType::CKD),
+                reported(RequestType::VerifyForeignTx),
+            ],
+            [(3, 3, 3), (1, 1, 1), (1, 1, 1)]
+        );
+    }
+
+    fn pending_requests_with_one_request_of_each_type() -> (
+        TestPendingRequests<TestLeaderCandidates>,
+        TestSetup,
+        [Request; 3],
+    ) {
+        let leader_reader = TestLeaderCandidates::new(HashSet::new());
+        let leader_candidates = leader_reader.leader_candidates.clone();
+        let (mut pending_requests, mut setup) = TestSetup::with_leader_reader(leader_reader);
+        *leader_candidates.lock().unwrap() =
+            HashSet::from([setup.participant_ids[TestSetup::MY_INDEX]]);
+        let requests = [
+            make_request(&setup.participant_ids, &[], &mut setup.rng),
+            Request::CKD(CKDRequest {
+                id: CryptoHash([1; 32]).into(),
+                receipt_id: CryptoHash([0; 32]),
+                app_public_key: dtos::CKDAppPublicKey::AppPublicKey(
+                    "bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6"
+                        .parse()
+                        .unwrap(),
+                ),
+                app_id: [0; 32].into(),
+                timestamp_nanosec: 0,
+                domain_id: DomainId::legacy_ecdsa_id(),
+            }),
+            Request::VerifyForeignTx(VerifyForeignTxRequest {
+                id: CryptoHash([2; 32]).into(),
+                receipt_id: CryptoHash([0; 32]),
+                request: dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
+                    tx_id: dtos::BitcoinTxId([0; 32]),
+                    confirmations: 2.into(),
+                    extractors: [dtos::BitcoinExtractor::BlockHash].into(),
+                }),
+                payload_version: dtos::ForeignTxPayloadVersion::V1,
+                expected_payload_hash: None,
+                timestamp_nanosec: 0,
+                domain_id: DomainId::legacy_ecdsa_id(),
+            }),
+        ];
+        setup.requests_to_submit = requests.to_vec();
+        setup.update(&mut pending_requests);
+        (pending_requests, setup, requests)
     }
 }

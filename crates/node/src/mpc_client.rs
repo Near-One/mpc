@@ -2,7 +2,8 @@ use crate::assets::metrics::{ASSET_METRICS_REPORTING_INTERVAL, ClearOwnedAssetGa
 use crate::indexer::handler::ChainBlockUpdate;
 use crate::indexer::tx_sender::TransactionSender;
 use crate::indexer::types::{
-    ChainSendTransactionRequest, SignatureRespondArgsExt, VerifyForeignTransactionRespondArgsExt,
+    ChainRespondArgs, ChainSendTransactionRequest, SignatureRespondArgsExt,
+    VerifyForeignTransactionRespondArgsExt,
 };
 use crate::metrics;
 use crate::network::wire_format::{EcdsaTaskId, MpcTaskId, RobustEcdsaTaskId};
@@ -22,8 +23,8 @@ use crate::storage::{
 use crate::tracking::{self, AutoAbortTaskCollection};
 use crate::trait_extensions::convert_to_contract_dto::IntoContractInterfaceType;
 use crate::types::SignatureRequest;
-use crate::types::{CKDRequest, RequestId, RequestsUpdate, VerifyForeignTxRequest};
-use crate::web::{DebugRequest, DebugRequestKind};
+use crate::types::{CKDRequest, Request, RequestsUpdate, VerifyForeignTxRequest};
+use crate::web::DebugRequest;
 use chain_gateway::event_subscriber::recent_blocks_tracker::{AddBlockResult, RecentBlocksTracker};
 use mpc_node_config::ConfigFile;
 use near_mpc_contract_interface::call_args as contract_args;
@@ -260,29 +261,7 @@ impl MpcClient {
         mut debug_receiver: tokio::sync::broadcast::Receiver<DebugRequest>,
     ) {
         let mut tasks = AutoAbortTaskCollection::new();
-        let mut pending_signatures =
-            PendingRequests::<SignatureRequest, contract_args::SignatureRespondArgs, _, _>::new(
-                Clock::real(),
-                self.network_client.all_participant_ids(),
-                self.network_client.my_participant_id(),
-                self.leader_candidate_reader.clone(),
-                self.network_client.clone(),
-            );
-        let mut pending_ckds =
-            PendingRequests::<CKDRequest, contract_args::CKDRespondArgs, _, _>::new(
-                Clock::real(),
-                self.network_client.all_participant_ids(),
-                self.network_client.my_participant_id(),
-                self.leader_candidate_reader.clone(),
-                self.network_client.clone(),
-            );
-
-        let mut pending_verify_foreign_txs = PendingRequests::<
-            VerifyForeignTxRequest,
-            contract_args::VerifyForeignTransactionRespondArgs,
-            _,
-            _,
-        >::new(
+        let mut pending_requests = PendingRequests::new(
             Clock::real(),
             self.network_client.all_participant_ids(),
             self.network_client.my_participant_id(),
@@ -307,61 +286,29 @@ impl MpcClient {
 
                     let AddBlockResult{ block_status } = recent_blocks.add_block(&block_update.block);
 
-                    let signature_requests : RequestsUpdate<SignatureRequest> = RequestsUpdate::from_chain(
-                        &block_update.block,
-                        block_status.clone(),
-                        block_update.signature_requests,
-                        block_update.completed_signatures.into_iter().map(RequestId::from).collect(),
-                    );
+                    let requests_update = RequestsUpdate::from_chain(block_update, block_status);
 
                     // TODO(#3031): add batch request and unify stores
-                    for request in &signature_requests.requests {
-                        self.sign_request_store.add(request);
+                    for request in &requests_update.requests {
+                        match request {
+                            Request::Signature(request) => {
+                                self.sign_request_store.add(request);
+                            }
+                            Request::CKD(request) => {
+                                self.ckd_request_store.add(request);
+                            }
+                            Request::VerifyForeignTx(request) => {
+                                self.verify_foreign_tx_request_store.add(request);
+                            }
+                        }
                     }
 
                     // TODO(#3032): remove completed & finalized requests from store
-                    pending_signatures.notify_new_block(signature_requests);
-
-                    let ckd_requests: RequestsUpdate<CKDRequest> = RequestsUpdate::from_chain(
-                        &block_update.block,
-                        block_status.clone(),
-                        block_update.ckd_requests,
-                        block_update.completed_ckds.into_iter().map(RequestId::from).collect(),
-                    );
-                    for request in &ckd_requests.requests {
-                        self.ckd_request_store.add(request);
-                    }
-
-                    pending_ckds.notify_new_block(ckd_requests);
-
-                    let verify_foreign_tx_requests : RequestsUpdate<VerifyForeignTxRequest> = RequestsUpdate::from_chain(
-                        &block_update.block,
-                        block_status,
-                        block_update.verify_foreign_tx_requests,
-                        block_update.completed_verify_foreign_txs.into_iter().map(RequestId::from).collect(),
-                    );
-
-                    for request in &verify_foreign_tx_requests.requests {
-                        self.verify_foreign_tx_request_store.add(request);
-                    }
-                    pending_verify_foreign_txs.notify_new_block(verify_foreign_tx_requests);
+                    pending_requests.notify_new_block(requests_update);
                 }
                 debug_request = debug_receiver.recv() => {
                     if let Ok(debug_request) = debug_request {
-                        match debug_request.kind {
-                            DebugRequestKind::RecentSignatures => {
-                                let debug_output = format!("{:?}", pending_signatures);
-                                debug_request.respond(debug_output);
-                            }
-                            DebugRequestKind::RecentCKDs => {
-                                let debug_output = format!("{:?}", pending_ckds);
-                                debug_request.respond(debug_output);
-                            }
-                            DebugRequestKind::RecentVerifyForeignTxs => {
-                                let debug_output = format!("{:?}", pending_verify_foreign_txs);
-                                debug_request.respond(debug_output);
-                            }
-                        }
+                        debug_request.respond(format!("{:?}", pending_requests));
                     }
                 }
             }
@@ -369,20 +316,20 @@ impl MpcClient {
             if start_time.elapsed() < INITIAL_STARTUP_PROCESSING_DELAY {
                 continue;
             }
-            let signature_attempts = pending_signatures.get_requests_to_attempt();
 
-            for signature_attempt in signature_attempts {
+            for attempt in pending_requests.get_requests_to_attempt() {
                 let this = self.clone();
-                let chain_txn_sender_signature = chain_txn_sender.clone();
+                let chain_txn_sender = chain_txn_sender.clone();
                 tasks.spawn_checked(
                     &format!(
-                        "leader for signature request {:?}",
-                        signature_attempt.request.id
+                        "leader for {} request {:?}",
+                        attempt.request.get_type(),
+                        attempt.request.get_id()
                     ),
                     async move {
-                        // Only issue a MPC signature computation if we haven't computed it
+                        // Only issue an MPC computation if we haven't computed the response
                         // in a previous attempt.
-                        let existing_response = signature_attempt
+                        let existing_response = attempt
                             .computation_progress
                             .lock()
                             .unwrap()
@@ -390,14 +337,9 @@ impl MpcClient {
                             .clone();
                         let response = match existing_response {
                             None => {
-                                let response = run_led_computation(
-                                    &metrics::MPC_NUM_SIGNATURE_COMPUTATIONS_LED,
-                                    Duration::from_secs(this.config.signature.timeout_sec),
-                                    this.compute_signature_response(&signature_attempt.request),
-                                )
-                                .await?;
+                                let response = this.compute_response(&attempt.request).await?;
 
-                                signature_attempt
+                                attempt
                                     .computation_progress
                                     .lock()
                                     .unwrap()
@@ -406,10 +348,8 @@ impl MpcClient {
                             }
                             Some(response) => response,
                         };
-                        let _ = chain_txn_sender_signature
-                            .send(ChainSendTransactionRequest::Respond(response))
-                            .await;
-                        signature_attempt
+                        let _ = chain_txn_sender.send(response.into()).await;
+                        attempt
                             .computation_progress
                             .lock()
                             .unwrap()
@@ -419,110 +359,32 @@ impl MpcClient {
                     },
                 );
             }
-            let ckd_attempts = pending_ckds.get_requests_to_attempt();
+        }
+    }
 
-            for ckd_attempt in ckd_attempts {
-                let this = self.clone();
-                let chain_txn_sender_ckd = chain_txn_sender.clone();
-                tasks.spawn_checked(
-                    &format!("leader for ckd request {:?}", ckd_attempt.request.id),
-                    async move {
-                        // Only issue an MPC ckd computation if we haven't computed it
-                        // in a previous attempt.
-                        let existing_response = ckd_attempt
-                            .computation_progress
-                            .lock()
-                            .unwrap()
-                            .computed_response
-                            .clone();
-                        let response = match existing_response {
-                            None => {
-                                let response = run_led_computation(
-                                    &metrics::MPC_NUM_CKD_COMPUTATIONS_LED,
-                                    Duration::from_secs(this.config.ckd.timeout_sec),
-                                    this.compute_ckd_response(&ckd_attempt.request),
-                                )
-                                .await?;
-
-                                ckd_attempt
-                                    .computation_progress
-                                    .lock()
-                                    .unwrap()
-                                    .computed_response = Some(response.clone());
-                                response
-                            }
-                            Some(response) => response,
-                        };
-                        let _ = chain_txn_sender_ckd
-                            .send(ChainSendTransactionRequest::CKDRespond(response))
-                            .await;
-                        ckd_attempt
-                            .computation_progress
-                            .lock()
-                            .unwrap()
-                            .last_response_submission = Some(Clock::real().now());
-
-                        anyhow::Ok(())
-                    },
-                );
-            }
-
-            let verify_foreign_tx_attempts = pending_verify_foreign_txs.get_requests_to_attempt();
-
-            for verify_foreign_tx_attempt in verify_foreign_tx_attempts {
-                let this = self.clone();
-                let chain_txn_sender_verify_foreign_tx = chain_txn_sender.clone();
-                tasks.spawn_checked(
-                    &format!(
-                        "leader for verify_foreign_tx request {:?}",
-                        verify_foreign_tx_attempt.request.id
-                    ),
-                    async move {
-                        // Only issue an MPC verify_foreign_tx computation if we haven't computed it
-                        // in a previous attempt.
-                        let existing_response = verify_foreign_tx_attempt
-                            .computation_progress
-                            .lock()
-                            .unwrap()
-                            .computed_response
-                            .clone();
-                        let response = match existing_response {
-                            None => {
-                                let response = run_led_computation(
-                                    &metrics::MPC_NUM_VERIFY_FOREIGN_TX_COMPUTATIONS_LED,
-                                    Duration::from_secs(this.config.signature.timeout_sec),
-                                    this.compute_verify_foreign_tx_response(
-                                        &verify_foreign_tx_attempt.request,
-                                    ),
-                                )
-                                .await?;
-
-                                verify_foreign_tx_attempt
-                                    .computation_progress
-                                    .lock()
-                                    .unwrap()
-                                    .computed_response = Some(response.clone());
-                                response
-                            }
-                            Some(response) => response,
-                        };
-                        let _ = chain_txn_sender_verify_foreign_tx
-                            .send(
-                                ChainSendTransactionRequest::VerifyForeignTransactionRespond(
-                                    response,
-                                ),
-                            )
-                            .await;
-                        verify_foreign_tx_attempt
-                            .computation_progress
-                            .lock()
-                            .unwrap()
-                            .last_response_submission = Some(Clock::real().now());
-
-                        anyhow::Ok(())
-                    },
-                );
-            }
+    async fn compute_response(&self, request: &Request) -> anyhow::Result<ChainRespondArgs> {
+        match request {
+            Request::Signature(request) => run_led_computation(
+                &metrics::MPC_NUM_SIGNATURE_COMPUTATIONS_LED,
+                Duration::from_secs(self.config.signature.timeout_sec),
+                self.compute_signature_response(request),
+            )
+            .await
+            .map(ChainRespondArgs::Signature),
+            Request::CKD(request) => run_led_computation(
+                &metrics::MPC_NUM_CKD_COMPUTATIONS_LED,
+                Duration::from_secs(self.config.ckd.timeout_sec),
+                self.compute_ckd_response(request),
+            )
+            .await
+            .map(ChainRespondArgs::Ckd),
+            Request::VerifyForeignTx(request) => run_led_computation(
+                &metrics::MPC_NUM_VERIFY_FOREIGN_TX_COMPUTATIONS_LED,
+                Duration::from_secs(self.config.signature.timeout_sec),
+                self.compute_verify_foreign_tx_response(request),
+            )
+            .await
+            .map(ChainRespondArgs::VerifyForeignTx),
         }
     }
 

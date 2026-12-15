@@ -200,7 +200,6 @@ async fn debug_nearcore_config(State(state): State<WebServerState>) -> Json<serd
 
 #[derive(Clone)]
 pub struct DebugRequest {
-    pub kind: DebugRequestKind,
     responder: mpsc::Sender<String>,
 }
 
@@ -210,22 +209,9 @@ impl DebugRequest {
     }
 }
 
-#[derive(Clone)]
-pub enum DebugRequestKind {
-    RecentSignatures,
-    RecentCKDs,
-    RecentVerifyForeignTxs,
-}
-
-async fn debug_request_from_node(
-    State(state): State<WebServerState>,
-    request: DebugRequestKind,
-) -> Result<String, AnyhowErrorWrapper> {
+async fn debug_requests(State(state): State<WebServerState>) -> Result<String, AnyhowErrorWrapper> {
     let (sender, mut receiver) = mpsc::channel(1);
-    let request = DebugRequest {
-        kind: request,
-        responder: sender,
-    };
+    let request = DebugRequest { responder: sender };
     if state.debug_request_sender.send(request).is_err() {
         return Err(anyhow::anyhow!("Error: node not in the Running state").into());
     }
@@ -233,14 +219,6 @@ async fn debug_request_from_node(
         return Err(anyhow::anyhow!("Node dropped the debug request").into());
     };
     Ok(response)
-}
-
-async fn debug_signatures(state: State<WebServerState>) -> Result<String, AnyhowErrorWrapper> {
-    debug_request_from_node(state, DebugRequestKind::RecentSignatures).await
-}
-
-async fn debug_ckds(state: State<WebServerState>) -> Result<String, AnyhowErrorWrapper> {
-    debug_request_from_node(state, DebugRequestKind::RecentCKDs).await
 }
 
 async fn migrations(state: State<WebServerState>) -> Json<(u64, ContractMigrationInfo)> {
@@ -330,8 +308,7 @@ pub async fn start_web_server(
     let router = axum::Router::new()
         .route("/metrics", axum::routing::get(metrics))
         .route("/debug/tasks", axum::routing::get(debug_tasks))
-        .route("/debug/signatures", axum::routing::get(debug_signatures))
-        .route("/debug/ckds", axum::routing::get(debug_ckds))
+        .route("/debug/requests", axum::routing::get(debug_requests))
         .route("/debug/contract", axum::routing::get(contract_state))
         .route(
             "/debug/recent_transactions",

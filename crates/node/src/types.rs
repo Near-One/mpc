@@ -15,54 +15,125 @@ use near_mpc_contract_interface::types as dtos;
 use chain_gateway::event_subscriber::recent_blocks_tracker::BlockStatusHandle;
 
 use crate::indexer::handler::{
-    CKDRequestFromChain, SignatureRequestFromChain, VerifyForeignTxRequestFromChain,
+    CKDRequestFromChain, ChainBlockUpdate, SignatureRequestFromChain,
+    VerifyForeignTxRequestFromChain,
 };
 
-pub(crate) struct RequestsUpdate<T> {
-    pub(crate) requests: Vec<T>,
+pub(crate) struct RequestsUpdate {
+    pub(crate) requests: Vec<Request>,
     pub(crate) completed_requests: Vec<RequestId>,
     pub(crate) block_height: BlockHeight,
     pub(crate) block_status: BlockStatusHandle,
 }
 
-impl<T> RequestsUpdate<T> {
-    pub(crate) fn from_chain<U>(
-        block: &BlockContext,
+impl RequestsUpdate {
+    pub(crate) fn from_chain(
+        block_update: ChainBlockUpdate,
         block_status: BlockStatusHandle,
-        new_requests: Vec<U>,
-        completed_requests: Vec<RequestId>,
-    ) -> RequestsUpdate<T>
-    where
-        T: FromChain<U>,
-    {
-        let requests = new_requests
+    ) -> RequestsUpdate {
+        let ChainBlockUpdate {
+            block,
+            signature_requests,
+            completed_signatures,
+            ckd_requests,
+            completed_ckds,
+            verify_foreign_tx_requests,
+            completed_verify_foreign_txs,
+        } = block_update;
+
+        let signature_requests = signature_requests
             .into_iter()
-            .map(|request_from_chain| T::from_chain(request_from_chain, block))
-            .collect::<Vec<_>>();
+            .map(|request_from_chain| SignatureRequest::from_chain(request_from_chain, &block))
+            .map(Request::Signature);
+        let ckd_requests = ckd_requests
+            .into_iter()
+            .map(|request_from_chain| CKDRequest::from_chain(request_from_chain, &block))
+            .map(Request::CKD);
+        let verify_foreign_tx_requests = verify_foreign_tx_requests
+            .into_iter()
+            .map(|request_from_chain| {
+                VerifyForeignTxRequest::from_chain(request_from_chain, &block)
+            })
+            .map(Request::VerifyForeignTx);
+
+        let completed_signatures = completed_signatures.into_iter().map(RequestId::from);
+        let completed_ckds = completed_ckds.into_iter().map(RequestId::from);
+        let completed_verify_foreign_txs = completed_verify_foreign_txs
+            .into_iter()
+            .map(RequestId::from);
 
         RequestsUpdate {
-            requests,
-            completed_requests,
+            requests: signature_requests
+                .chain(ckd_requests)
+                .chain(verify_foreign_tx_requests)
+                .collect(),
+            completed_requests: completed_signatures
+                .chain(completed_ckds)
+                .chain(completed_verify_foreign_txs)
+                .collect(),
             block_height: block.height,
             block_status,
         }
     }
 }
 
+#[derive(Clone)]
+pub enum Request {
+    Signature(SignatureRequest),
+    CKD(CKDRequest),
+    VerifyForeignTx(VerifyForeignTxRequest),
+}
+
+impl Request {
+    pub fn get_id(&self) -> RequestId {
+        match self {
+            Request::Signature(request) => request.id.into(),
+            Request::CKD(request) => request.id.into(),
+            Request::VerifyForeignTx(request) => request.id.into(),
+        }
+    }
+
+    pub fn get_receipt_id(&self) -> CryptoHash {
+        match self {
+            Request::Signature(request) => request.receipt_id,
+            Request::CKD(request) => request.receipt_id,
+            Request::VerifyForeignTx(request) => request.receipt_id,
+        }
+    }
+
+    pub fn get_domain_id(&self) -> DomainId {
+        match self {
+            Request::Signature(request) => request.domain,
+            Request::CKD(request) => request.domain_id,
+            Request::VerifyForeignTx(request) => request.domain_id,
+        }
+    }
+
+    pub fn get_foreign_chain(&self) -> Option<dtos::ForeignChain> {
+        match self {
+            Request::Signature(_) | Request::CKD(_) => None,
+            Request::VerifyForeignTx(request) => Some(request.request.chain()),
+        }
+    }
+
+    pub fn get_type(&self) -> RequestType {
+        self.get_id().get_type()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RequestType {
     Signature,
     CKD,
     VerifyForeignTx,
 }
 
-/// The trait that defines common functionality of MPC requests.
-pub trait Request {
-    fn get_id(&self) -> RequestId;
-    fn get_receipt_id(&self) -> CryptoHash;
-    fn get_timestamp_nanosec(&self) -> u64;
-    fn get_domain_id(&self) -> DomainId;
-    fn get_foreign_chain(&self) -> Option<dtos::ForeignChain>;
-    fn get_type() -> RequestType;
+impl RequestType {
+    pub(crate) const ALL: [RequestType; 3] = [
+        RequestType::Signature,
+        RequestType::CKD,
+        RequestType::VerifyForeignTx,
+    ];
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -171,84 +242,6 @@ impl FromChain<VerifyForeignTxRequestFromChain> for VerifyForeignTxRequest {
     }
 }
 
-impl Request for CKDRequest {
-    fn get_id(&self) -> RequestId {
-        self.id.into()
-    }
-
-    fn get_receipt_id(&self) -> CryptoHash {
-        self.receipt_id
-    }
-
-    fn get_timestamp_nanosec(&self) -> u64 {
-        self.timestamp_nanosec
-    }
-
-    fn get_domain_id(&self) -> DomainId {
-        self.domain_id
-    }
-
-    fn get_foreign_chain(&self) -> Option<dtos::ForeignChain> {
-        None
-    }
-
-    fn get_type() -> RequestType {
-        RequestType::CKD
-    }
-}
-
-impl Request for SignatureRequest {
-    fn get_id(&self) -> RequestId {
-        self.id.into()
-    }
-
-    fn get_receipt_id(&self) -> CryptoHash {
-        self.receipt_id
-    }
-
-    fn get_timestamp_nanosec(&self) -> u64 {
-        self.timestamp_nanosec
-    }
-
-    fn get_domain_id(&self) -> DomainId {
-        self.domain
-    }
-
-    fn get_foreign_chain(&self) -> Option<dtos::ForeignChain> {
-        None
-    }
-
-    fn get_type() -> RequestType {
-        RequestType::Signature
-    }
-}
-
-impl Request for VerifyForeignTxRequest {
-    fn get_id(&self) -> RequestId {
-        self.id.into()
-    }
-
-    fn get_receipt_id(&self) -> CryptoHash {
-        self.receipt_id
-    }
-
-    fn get_timestamp_nanosec(&self) -> u64 {
-        self.timestamp_nanosec
-    }
-
-    fn get_domain_id(&self) -> DomainId {
-        self.domain_id
-    }
-
-    fn get_foreign_chain(&self) -> Option<dtos::ForeignChain> {
-        Some(self.request.chain())
-    }
-
-    fn get_type() -> RequestType {
-        RequestType::VerifyForeignTx
-    }
-}
-
 #[derive(
     Clone,
     Copy,
@@ -273,6 +266,14 @@ impl RequestId {
             RequestId::Signature(id) => id.yield_receipt_id(),
             RequestId::CKD(id) => id.yield_receipt_id(),
             RequestId::VerifyForeignTx(id) => id.yield_receipt_id(),
+        }
+    }
+
+    pub(crate) fn get_type(self) -> RequestType {
+        match self {
+            RequestId::Signature(_) => RequestType::Signature,
+            RequestId::CKD(_) => RequestType::CKD,
+            RequestId::VerifyForeignTx(_) => RequestType::VerifyForeignTx,
         }
     }
 }
@@ -452,6 +453,45 @@ impl SubmittedTransaction {
 /// processing.
 pub trait LogTransaction: Clone + Send + Sync + 'static {
     fn log_transaction(&self, transaction: SubmittedTransaction);
+}
+
+#[cfg(test)]
+mod test_utils {
+    use super::{CKDRequest, SignatureRequest};
+    use mpc_primitives::domain::DomainId;
+    use near_indexer_primitives::CryptoHash;
+    use near_mpc_contract_interface::types as dtos;
+    use rand::RngExt;
+
+    impl SignatureRequest {
+        pub fn with_random_ids(rng: &mut impl RngExt) -> Self {
+            Self {
+                id: CryptoHash(rng.random()).into(),
+                receipt_id: CryptoHash(rng.random()),
+                payload: dtos::Payload::from_legacy_ecdsa([0; 32]),
+                tweak: dtos::Tweak::new([0; 32]),
+                timestamp_nanosec: 0,
+                domain: DomainId::legacy_ecdsa_id(),
+            }
+        }
+    }
+
+    impl CKDRequest {
+        pub fn with_random_ids(rng: &mut impl RngExt) -> Self {
+            Self {
+                id: CryptoHash(rng.random()).into(),
+                receipt_id: CryptoHash(rng.random()),
+                app_public_key: dtos::CKDAppPublicKey::AppPublicKey(
+                    "bls12381g1:6KtVVcAAGacrjNGePN8bp3KV6fYGrw1rFsyc7cVJCqR16Zc2ZFg3HX3hSZxSfv1oH6"
+                        .parse()
+                        .unwrap(),
+                ),
+                app_id: [1u8; 32].into(),
+                timestamp_nanosec: 0,
+                domain_id: DomainId::legacy_ecdsa_id(),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

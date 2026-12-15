@@ -13,10 +13,7 @@ pub(crate) struct LeaderCandidates {
 }
 
 impl FilterLeaderCandidatesForRequest for LeaderCandidates {
-    fn filter_leader_candidates_for_request<R: Request>(
-        &self,
-        request: &R,
-    ) -> HashSet<ParticipantId> {
+    fn filter_leader_candidates_for_request(&self, request: &Request) -> HashSet<ParticipantId> {
         match request.get_foreign_chain() {
             Some(chain) => self.leader_candidates_for(chain, request.get_domain_id()),
             None => self.leader_candidates.clone(),
@@ -68,7 +65,7 @@ mod tests {
         self, ALL_PARTICIPANTS, DOMAIN_ID, ME, PEERS,
     };
     use crate::requests::queue::{FilterLeaderCandidatesForRequest, ReadLeaderCandidates};
-    use crate::types::VerifyForeignTxRequest;
+    use crate::types::{Request, VerifyForeignTxRequest};
     use near_mpc_contract_interface::types as dtos;
     use rstest::rstest;
     use std::collections::BTreeMap;
@@ -92,7 +89,7 @@ mod tests {
         // When
         let leader_candidates = reader
             .read_leader_candidates()
-            .filter_leader_candidates_for_request(&bitcoin_verify_foreign_tx_request());
+            .filter_leader_candidates_for_request(&bitcoin_verify_foreign_tx_request(DOMAIN_ID));
 
         // Then
         assert_eq!(leader_candidates, test_utils::participant_set(expected));
@@ -117,10 +114,7 @@ mod tests {
                 (dtos::DomainId(1), dtos::SigningThreshold::new(3)),
             ]),
         );
-        let request = VerifyForeignTxRequest {
-            domain_id,
-            ..bitcoin_verify_foreign_tx_request()
-        };
+        let request = bitcoin_verify_foreign_tx_request(domain_id);
 
         // When
         let leader_candidates = reader
@@ -139,7 +133,7 @@ mod tests {
         assert!(
             reader
                 .read_leader_candidates()
-                .filter_leader_candidates_for_request(&bitcoin_verify_foreign_tx_request())
+                .filter_leader_candidates_for_request(&bitcoin_verify_foreign_tx_request(DOMAIN_ID))
                 .is_empty()
         );
 
@@ -147,7 +141,7 @@ mod tests {
         supporters_sender.send(bitcoin_supporters(&[0])).unwrap();
         let leader_candidates = reader
             .read_leader_candidates()
-            .filter_leader_candidates_for_request(&bitcoin_verify_foreign_tx_request());
+            .filter_leader_candidates_for_request(&bitcoin_verify_foreign_tx_request(DOMAIN_ID));
 
         // Then
         assert_eq!(leader_candidates, test_utils::participant_set(&[0]));
@@ -160,8 +154,8 @@ mod tests {
         )])
     }
 
-    fn bitcoin_verify_foreign_tx_request() -> VerifyForeignTxRequest {
-        VerifyForeignTxRequest {
+    fn bitcoin_verify_foreign_tx_request(domain_id: dtos::DomainId) -> Request {
+        Request::VerifyForeignTx(VerifyForeignTxRequest {
             id: near_indexer_primitives::CryptoHash([1; 32]).into(),
             receipt_id: near_indexer_primitives::CryptoHash([2; 32]),
             request: dtos::ForeignChainRpcRequest::Bitcoin(dtos::BitcoinRpcRequest {
@@ -172,7 +166,7 @@ mod tests {
             payload_version: dtos::ForeignTxPayloadVersion::V1,
             expected_payload_hash: None,
             timestamp_nanosec: 0,
-            domain_id: DOMAIN_ID,
-        }
+            domain_id,
+        })
     }
 }
