@@ -1,9 +1,9 @@
 //! Operator-driven one-time wipe of nearcore's data dir, triggered by a wipe
 //! token config flag.
 //!
-//! The node persists the last token value it acted on in a file under `home_dir`
-//! (a sibling of `data`, so it survives the wipe). When the configured
-//! `wipe_near_data_token` is non-zero and differs from that value, the node
+//! The chain gateway persists the last token value it acted on in a file under
+//! `home_dir` (a sibling of `data`, so it survives the wipe). When the configured
+//! `wipe_near_data_token` is non-zero and differs from that value, the gateway
 //! records it, then renames the data dir into a trash dir (one atomic step) and
 //! deletes it. The rename makes the store vanish atomically, so a delete
 //! interrupted by a crash leaves only the trash behind — which is cleaned on the

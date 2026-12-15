@@ -20,6 +20,8 @@ use crate::event_subscriber;
 use crate::event_subscriber::IndexerStats;
 use crate::event_subscriber::block_events::BlockUpdate;
 use crate::event_subscriber::subscriber::BlockEventSubscriptions;
+use crate::home_paths;
+use crate::near_data_wipe;
 use crate::near_internals_wrapper::{
     NearClientActorHandle, NearRpcActorHandle, NearViewClientActorHandle,
 };
@@ -160,6 +162,7 @@ impl ChainGateway {
     }
 
     /// Spawns a NEAR node with [`NodeConfig`].
+    /// Runs the [`near_data_wipe`] with the token of [`NodeConfig::with_wipe_near_data_token`] first.
     /// The [`NodeHandle`] can be used to shut down the actor system for the node and liveness checks.
     /// The node dies if [`NodeHandle`] is dropped.
     /// Returns a [`BlockEventStream`] if `subscriber` is `Some`.
@@ -168,7 +171,10 @@ impl ChainGateway {
         subscriber: Option<BlockEventSubscriptions>,
         shutdown: CancellationToken,
     ) -> Result<(ChainGateway, NodeHandle, Option<BlockEventStream>), ChainGatewayError> {
-        let NodeConfig(indexer_config) = node_config;
+        let NodeConfig {
+            indexer_config,
+            wipe_near_data_token,
+        } = node_config;
         let near_config: NearConfig = indexer_config.load_near_config().map_err(|err| {
             ChainGatewayError::FailureLoadingConfig {
                 msg: err.to_string(),
@@ -191,6 +197,7 @@ impl ChainGateway {
                 ready_sender,
                 near_config,
                 &home_dir,
+                wipe_near_data_token,
                 shutdown,
                 streamer_setup,
             )
@@ -242,9 +249,27 @@ fn run_node(
     ready_sender: tokio::sync::oneshot::Sender<RunNodeResult>,
     near_config: nearcore::NearConfig,
     home_dir: &Path,
+    wipe_near_data_token: u64,
     shutdown: CancellationToken,
     streamer_setup: Option<StreamerSetup>,
 ) {
+    let hot_store_path = match near_config.config.store.path.as_deref() {
+        Some(path) => home_dir.join(path),
+        None => home_paths::near_data_dir(home_dir),
+    };
+    // Before nearcore opens the store, or nearcore would keep running on the deleted files.
+    if let Err(err) = near_data_wipe::wipe_near_data_if_requested(
+        home_dir,
+        &hot_store_path,
+        wipe_near_data_token,
+        near_config.client_config.archive,
+    ) {
+        let _ = ready_sender.send(Err(ChainGatewayError::NearDataWipeFailed {
+            msg: err.to_string(),
+        }));
+        return;
+    }
+
     let block_time = expected_block_time(&near_config);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

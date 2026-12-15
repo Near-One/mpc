@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-/// Records the last `wipe_near_data_token` the node acted on.
+/// Records the last `wipe_near_data_token` the chain gateway acted on.
 pub(crate) fn wipe_token_file(home_dir: &Path) -> PathBuf {
     home_dir.join(".near_data_wipe_token")
 }

@@ -93,6 +93,9 @@ pub enum ChainGatewayError {
     #[error("failed to fetch latest final block while {op}: {message}")]
     FetchFinalBlock { op: ChainGatewayOp, message: String },
 
+    #[error("wiping the nearcore data dir failed with {msg}")]
+    NearDataWipeFailed { msg: String },
+
     #[error("starting neard node failed with {msg}")]
     StartupFailed { msg: String },
 

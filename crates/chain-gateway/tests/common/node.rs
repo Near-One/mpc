@@ -26,6 +26,7 @@ pub struct PortsConfig {
 pub(crate) struct LocalNodeBuilder {
     home_dir: TempDir,
     ports: Option<PortsConfig>,
+    wipe_near_data_token: u64,
 }
 
 impl LocalNodeBuilder {
@@ -34,15 +35,18 @@ impl LocalNodeBuilder {
         streamer_config: Option<BlockEventSubscriptions>,
         shutdown: CancellationToken,
     ) -> LocalNode {
-        let node_config =
-            NodeConfig::new(self.home_dir.path().to_path_buf()).with_validate_genesis(true);
+        let node_config = NodeConfig::new(self.home_dir.path().to_path_buf())
+            .with_validate_genesis(true)
+            .with_wipe_near_data_token(self.wipe_near_data_token);
 
         let (chain_gateway, node_handle, block_event_stream) =
             ChainGateway::start(node_config, streamer_config, shutdown)
                 .await
                 .expect("chain_gateway::start should succeed");
 
-        let Self { home_dir, ports } = self;
+        let Self {
+            home_dir, ports, ..
+        } = self;
 
         LocalNode {
             home_dir,
@@ -76,6 +80,7 @@ impl LocalNodeBuilder {
         let node = LocalNodeBuilder {
             home_dir,
             ports: None,
+            wipe_near_data_token: 0,
         };
         let ports_config = PortsConfig::from_os();
         node.with_ports_config(ports_config.clone())
@@ -115,6 +120,18 @@ impl LocalNodeBuilder {
         config["rpc"]["addr"] = serde_json::json!(format!("127.0.0.1:{rpc_port}"));
         self.write_config(&config);
         self.ports = Some(ports);
+        self
+    }
+
+    pub(crate) fn with_wipe_near_data_token(mut self, wipe_near_data_token: u64) -> Self {
+        self.wipe_near_data_token = wipe_near_data_token;
+        self
+    }
+
+    pub(crate) fn with_store_path(self, store_path: &str) -> Self {
+        let mut config = self.config();
+        config["store"]["path"] = serde_json::json!(store_path);
+        self.write_config(&config);
         self
     }
 

@@ -102,6 +102,9 @@ pub fn spawn_real_indexer(
                 .load_near_config()
                 .expect("near config is present");
 
+            // TODO(#2112): once the node is started with `ChainGateway::start`, set the token with
+            // `NodeConfig::with_wipe_near_data_token` and remove everything from here to the
+            // `expect` below.
             // Operator-driven one-time wipe: when `wipe_near_data_token` is non-zero
             // and differs from the last applied value, wipe the data dir. Must run
             // here, after the config is loaded but before `start_near_node` below
