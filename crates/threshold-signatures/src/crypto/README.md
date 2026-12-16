@@ -6,7 +6,7 @@ This module contains the shared cryptographic building blocks used across all th
 
 ### `ciphersuite.rs`
 
-Defines the library's [`Ciphersuite`](ciphersuite.rs) trait, which extends `frost_core::Ciphersuite` with scalar byte-ordering metadata (`BytesOrder`). Every signature scheme implements this trait:
+Defines the library's [`Ciphersuite`](ciphersuite.rs) trait, which extends `frost_core::Ciphersuite` with scalar byte-ordering metadata (`BytesOrder`) and requires the scalar type to implement `Zeroize`, so that secret-holding types such as `Polynomial<C>` can derive `ZeroizeOnDrop`. Every signature scheme implements this trait:
 
 | Type | Curve | Byte Order |
 |------|-------|------------|

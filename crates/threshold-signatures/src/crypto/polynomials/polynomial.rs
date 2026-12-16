@@ -3,6 +3,7 @@ use frost_core::{
 };
 use rand_core::CryptoRng;
 use subtle::ConstantTimeEq;
+use zeroize::ZeroizeOnDrop;
 
 use crate::crypto::ciphersuite::Ciphersuite;
 use crate::errors::ProtocolError;
@@ -12,7 +13,7 @@ use super::PolynomialCommitment;
 
 /// Polynomial structure of non-empty or non-zero coefficients
 /// Represents a polynomial with coefficients in the scalar field of the curve.
-///  TODO(#2582): Derive [`ZeroizeOnDrop`](zeroize::ZeroizeOnDrop) for [`Polynomial`] structure in threshold-signatures
+#[derive(ZeroizeOnDrop)]
 pub struct Polynomial<C: Ciphersuite> {
     /// The coefficients of our polynomial,
     /// The 0 term being the constant term of the polynomial

@@ -1,5 +1,8 @@
 // Generic Ciphersuite Trait
 
+use frost_core::{Field, Group};
+use zeroize::Zeroize;
+
 pub enum BytesOrder {
     BigEndian,
     LittleEndian,
@@ -8,4 +11,10 @@ pub enum BytesOrder {
 pub trait ScalarSerializationFormat {
     fn bytes_order() -> BytesOrder;
 }
-pub trait Ciphersuite: frost_core::Ciphersuite + ScalarSerializationFormat {}
+
+/// Requires [`Zeroize`] scalars. Types holding secrets need it to derive
+/// [`ZeroizeOnDrop`](zeroize::ZeroizeOnDrop).
+pub trait Ciphersuite:
+    frost_core::Ciphersuite<Group: Group<Field: Field<Scalar: Zeroize>>> + ScalarSerializationFormat
+{
+}

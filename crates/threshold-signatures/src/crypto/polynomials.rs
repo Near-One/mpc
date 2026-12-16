@@ -246,14 +246,17 @@ mod test {
     use std::ops::Neg;
 
     use super::*;
+    use crate::confidential_key_derivation::BLS12381SHA256;
     use crate::errors::ProtocolError;
     use crate::participants::Participant;
     use crate::test_utils::{self, MockCryptoRng};
     use frost_core::Field;
     use frost_core::keys::CoefficientCommitment;
+    use frost_ed25519::Ed25519Sha512;
     use frost_secp256k1::{Secp256K1Group, Secp256K1ScalarField, Secp256K1Sha256};
     use k256::Scalar;
     use rand_core::{Rng, SeedableRng};
+    use zeroize::ZeroizeOnDrop;
     type C = Secp256K1Sha256;
 
     #[test]
@@ -998,5 +1001,17 @@ mod test {
 
         // Then
         assert_eq!(final_poly, initial_poly);
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn polynomial__should_be_zeroize_on_drop_for_every_ciphersuite() {
+        // Given
+        fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
+
+        // Then
+        assert_zeroize_on_drop::<Polynomial<Secp256K1Sha256>>();
+        assert_zeroize_on_drop::<Polynomial<Ed25519Sha512>>();
+        assert_zeroize_on_drop::<Polynomial<BLS12381SHA256>>();
     }
 }
