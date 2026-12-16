@@ -6,7 +6,7 @@ mod bench_utils;
 use crate::bench_utils::{MAX_MALICIOUS, PreparedOutputs, SAMPLE_SIZE};
 
 use threshold_signatures::{
-    Ciphersuite, Element, KeygenOutput, ReconstructionThreshold, Scalar,
+    Ciphersuite, DkgOutput, Element, ReconstructionThreshold, Scalar,
     confidential_key_derivation::ciphersuite::BLS12381SHA256,
     frost_ed25519::Ed25519Sha512,
     frost_secp256k1::Secp256K1Sha256,
@@ -23,7 +23,7 @@ fn participants_num() -> usize {
     *MAX_MALICIOUS + 1
 }
 
-type PreparedSimulatedDkg<C> = PreparedOutputs<KeygenOutput<C>>;
+type PreparedSimulatedDkg<C> = PreparedOutputs<DkgOutput<C>>;
 
 fn bench_dkg<C: Ciphersuite>(c: &mut Criterion, name: &str)
 where
@@ -130,7 +130,7 @@ where
         threshold,
         setup.rng_for_protocol.clone(),
     )
-    .map(|p| Box::new(p) as Box<dyn Protocol<Output = KeygenOutput<C>>>)
+    .map(|p| Box::new(p) as Box<dyn Protocol<Output = DkgOutput<C>>>)
     .expect("Keygen should succeed");
 
     PreparedSimulatedDkg {

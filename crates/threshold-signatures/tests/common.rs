@@ -11,7 +11,7 @@ use rand_core::{Rng as _, SeedableRng as _};
 use zeroize::Zeroizing;
 
 use threshold_signatures::{
-    self, Ciphersuite, Element, KeygenOutput, ReconstructionThreshold, Scalar,
+    self, Ciphersuite, DkgOutput, Element, KeygenOutput, ReconstructionThreshold, Scalar,
     errors::ProtocolError,
     frost_core::VerifyingKey,
     participants::Participant,
@@ -94,11 +94,11 @@ where
     Element<C>: std::marker::Send,
     Scalar<C>: std::marker::Send,
 {
-    let protocols: GenProtocol<KeygenOutput<C>> = participants
+    let protocols: GenProtocol<DkgOutput<C>> = participants
         .iter()
         .map(|p| {
             let rng_p = MockCryptoRng::seed_from_u64(rng.next_u64());
-            let protocol: Box<dyn Protocol<Output = KeygenOutput<C>>> = Box::new(
+            let protocol: Box<dyn Protocol<Output = DkgOutput<C>>> = Box::new(
                 threshold_signatures::keygen::<C, _, _>(participants, *p, threshold, rng_p)
                     .unwrap(),
             );
@@ -106,7 +106,11 @@ where
         })
         .collect();
 
-    run_protocol(protocols).unwrap().into_iter().collect()
+    run_protocol(protocols)
+        .unwrap()
+        .into_iter()
+        .map(|(p, output)| (p, output.keygen_output))
+        .collect()
 }
 
 #[allow(clippy::missing_panics_doc)]
@@ -140,10 +144,10 @@ where
         }
     }
 
-    let protocols: GenProtocol<KeygenOutput<C>> = setup
+    let protocols: GenProtocol<DkgOutput<C>> = setup
         .iter()
         .map(|(p, out)| {
-            let protocol: Box<dyn Protocol<Output = KeygenOutput<C>>> = Box::new(
+            let protocol: Box<dyn Protocol<Output = DkgOutput<C>>> = Box::new(
                 threshold_signatures::reshare(
                     participants,
                     old_threshold,
@@ -160,5 +164,9 @@ where
         })
         .collect();
 
-    run_protocol(protocols).unwrap().into_iter().collect()
+    run_protocol(protocols)
+        .unwrap()
+        .into_iter()
+        .map(|(p, output)| (p, output.keygen_output))
+        .collect()
 }

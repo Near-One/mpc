@@ -22,6 +22,7 @@ pub use frost_ed25519;
 pub use frost_secp256k1;
 
 pub use crypto::ciphersuite::Ciphersuite;
+pub use crypto::hash::HashOutput;
 pub use crypto::session_id::SessionId;
 pub use participants::ParticipantList;
 // For benchmark
@@ -46,6 +47,15 @@ use subtle::ConstantTimeEq;
 
 pub type Scalar<C> = frost_core::Scalar<C>;
 pub type Element<C> = frost_core::Element<C>;
+
+/// Output of the keygen, reshare and refresh protocols.
+pub struct DkgOutput<C: Ciphersuite> {
+    pub keygen_output: KeygenOutput<C>,
+    /// Hash of the session id and of every broadcast commitment and proof.
+    /// Callers must check that all participants output the same value.
+    /// A mismatch reveals a split view, possible above `MaxFaulty` malicious participants.
+    pub transcript_hash: HashOutput,
+}
 
 #[derive(Clone, Deserialize, Serialize, ZeroizeOnDrop)]
 #[serde(bound = "C: Ciphersuite")]
@@ -113,7 +123,7 @@ pub fn keygen<C, T, R>(
     me: Participant,
     threshold: T,
     rng: R,
-) -> Result<impl Protocol<Output = KeygenOutput<C>> + use<C, T, R>, InitializationError>
+) -> Result<impl Protocol<Output = DkgOutput<C>> + use<C, T, R>, InitializationError>
 where
     C: Ciphersuite,
     T: Into<ReconstructionThreshold> + Send + Copy + 'static,
@@ -136,7 +146,7 @@ pub fn reshare<C, OT, NT, R>(
     new_threshold: NT,
     me: Participant,
     rng: R,
-) -> Result<impl Protocol<Output = KeygenOutput<C>> + use<C, OT, NT, R>, InitializationError>
+) -> Result<impl Protocol<Output = DkgOutput<C>> + use<C, OT, NT, R>, InitializationError>
 where
     C: Ciphersuite,
     OT: Into<ReconstructionThreshold> + Send + 'static,
@@ -174,7 +184,7 @@ pub fn refresh<C, T, R>(
     old_threshold: T,
     me: Participant,
     rng: R,
-) -> Result<impl Protocol<Output = KeygenOutput<C>> + use<C, T, R>, InitializationError>
+) -> Result<impl Protocol<Output = DkgOutput<C>> + use<C, T, R>, InitializationError>
 where
     C: Ciphersuite,
     T: Into<ReconstructionThreshold> + Copy + Send + 'static,
@@ -322,7 +332,11 @@ mod test {
         );
 
         // When
-        let keys = test_utils::run_protocol(protocols).unwrap();
+        let keys: GenOutput<C> = test_utils::run_protocol(protocols)
+            .unwrap()
+            .into_iter()
+            .map(|(p, output)| (p, output.keygen_output))
+            .collect();
 
         // Then
         assert_eq!(keys, expected);

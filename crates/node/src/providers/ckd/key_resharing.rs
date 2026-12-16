@@ -89,7 +89,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
             me.into(),
             UnwrapErr(SysRng),
         )?;
-        Self::run(channel, protocol).await
+        Ok(Self::run(channel, protocol).await?.keygen_output)
     }
 
     fn leader_waits_for_success(&self) -> bool {

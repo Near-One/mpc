@@ -10,10 +10,18 @@ use crate::participants::Participant;
 use crate::test_utils::participants;
 use crate::test_utils::{self, GenOutput, GenProtocol};
 use crate::thresholds::ReconstructionThreshold;
-use crate::{Ciphersuite, KeygenOutput, Scalar, VerifyingKey};
+use crate::{Ciphersuite, DkgOutput, KeygenOutput, Scalar, VerifyingKey};
 
 // +++++++++++++++++ DKG Functions +++++++++++++++++ //
-type DKGGenProtocol<C> = GenProtocol<KeygenOutput<C>>;
+type DKGGenProtocol<C> = GenProtocol<DkgOutput<C>>;
+
+fn run_dkg_protocols<C: Ciphersuite>(protocols: DKGGenProtocol<C>) -> GenOutput<C> {
+    test_utils::run_protocol(protocols)
+        .unwrap()
+        .into_iter()
+        .map(|(p, output)| (p, output.keygen_output))
+        .collect()
+}
 
 /// Runs distributed keygen
 /// If the protocol succeeds, returns a sorted vector based on participants id
@@ -32,7 +40,7 @@ pub fn run_keygen<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    test_utils::run_protocol(protocols).unwrap()
+    run_dkg_protocols(protocols)
 }
 
 /// Deals key shares for a *supplied* master secret, acting as a trusted dealer.
@@ -74,7 +82,7 @@ pub fn run_refresh<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    test_utils::run_protocol(protocols).unwrap()
+    run_dkg_protocols(protocols)
 }
 
 /// Runs distributed reshare
@@ -123,7 +131,7 @@ pub fn run_reshare<C: Ciphersuite, R: CryptoRng + SeedableRng + Send + 'static>(
         protocols.push((*p, Box::new(protocol)));
     }
 
-    test_utils::run_protocol(protocols).unwrap()
+    run_dkg_protocols(protocols)
 }
 
 /// Assert that each participant has the same view of the public key

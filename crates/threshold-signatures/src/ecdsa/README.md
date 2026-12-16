@@ -7,7 +7,7 @@ This module implements two threshold ECDSA signing schemes over the **Secp256k1*
 Both schemes share common types defined in this module:
 
 - **`Signature`** -- ECDSA signature containing the full point `big_r` and scalar `s`, with `verify(public_key, msg_hash)` and `recovery_id(public_key, msg_hash)` methods
-- **`KeygenOutput`** / **`Tweak`** -- Secp256k1-specialized aliases for the curve-generic DKG output types. `Tweak` allows deriving different signing keys from a single DKG output
+- **`KeygenOutput`** / **`Tweak`** -- Secp256k1-specialized aliases for the curve-generic keypair and tweak types. `KeygenOutput` is the keypair inside the `DkgOutput` returned by the DKG protocols. `Tweak` allows deriving different signing keys from a single keypair
 - **Type aliases** -- `Scalar`, `Element`, `Polynomial`, `PolynomialCommitment`, `CoefficientCommitment` specialized to `Secp256K1Sha256`
 
 ## Oblivious Transfer (`ot/`)

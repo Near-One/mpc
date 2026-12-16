@@ -60,10 +60,10 @@ where
     let protocols = bench_utils::prepare_dkg::<C, _>(n, threshold, &mut rng).protocols;
     let (results, metrics) = test_utils::run_simulation(protocols, &config.latency);
     assert_eq!(results.len(), n);
-    let first_pk = results[0].1.public_key;
+    let first_pk = results[0].1.keygen_output.public_key;
     for (p, output) in &results {
         assert_eq!(
-            output.public_key, first_pk,
+            output.keygen_output.public_key, first_pk,
             "Participant {p:?} has different public key"
         );
     }
