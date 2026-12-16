@@ -204,10 +204,11 @@ range = [
 ]
 
 # What the CVM's guest agent (port 8090) serves without a token. The list replaces the default;
-# guest:containers and guest:logs let you read the container logs from the host. Host-side, not
-# measured, so changing it doesn't affect attestation.
+# guest:containers and guest:logs let you read the container logs from the host; guest:metrics shows
+# CPU and memory on the dashboard and serves /metrics. Host-side, not measured, so changing it
+# doesn't affect attestation.
 [cvm.guest_agent_api]
-anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs"]
+anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs", "guest:metrics"]
 
 [host_api]
 address = "vsock:2"
@@ -477,7 +478,7 @@ sudo setcap 'cap_net_bind_service=+ep' $(which qemu-system-x86_64)
 
 * The `max_disk_size = 1000` setting is configured in the `[cvm]` section
 * `qemu_hotplug_off = false` is set in the `[cvm]` section. The on-chain OS measurements are taken with it; the VMM default (`true`) changes RTMR0 and the CVM then fails attestation
-* `[cvm.guest_agent_api]` lets you read the container list and logs from the host
+* `[cvm.guest_agent_api]` lets you read the container list and logs from the host, and shows the CVM's CPU and memory on its dashboard
 * KMS and Gateway are not used in this MPC setup
 
 If you need to modify the configuration later, ensure these settings remain in your `vmm.toml`:
@@ -496,7 +497,7 @@ range = [
 ]
 
 [cvm.guest_agent_api]
-anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs"]
+anonymous_scopes = ["guest:dashboard", "guest:version", "guest:health", "guest:info", "guest:containers", "guest:logs", "guest:metrics"]
 ```
 
 
@@ -649,9 +650,11 @@ Exclude the unit:
 sudo mkdir -p /etc/needrestart/conf.d
 sudo tee /etc/needrestart/conf.d/dstack-vmm.conf <<'EOF'
 # The MPC CVMs run under dstack-vmm; never bounce it from an apt transaction.
-$nrconf{override_rc}{qr(^dstack-vmm\.service$)} = 0;
+$nrconf{override_rc}{qr(^dstack-vmm(-[0-9.]+)?\.service$)} = 0;
 EOF
 ```
+
+The pattern also covers a versioned unit such as `dstack-vmm-0.6.8.service`, the second VMM of an upgrade (see [Option B](#option-b-same-machine-second-vmm)).
 
 This is defense in depth on top of `KillMode=process` in the unit: the drop-in
 keeps the restart from being triggered, `KillMode=process` keeps a restart that
@@ -2606,6 +2609,8 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
 - run `deploy-launcher.sh` from that checkout, which renders the template for you; or
 - render it by hand, as in [Preparing a Docker Compose File](#preparing-a-docker-compose-file).
 
+If you reuse your current `user-config.toml`, remove `home_dir`, `mpc_contract_id`, `genesis_hash` and any `[tee]` section: the new launcher sets them itself and refuses to start if they're there.
+
 #### Option A: spare TDX machine
 
 1. **Install `dstack-vmm` `0.6.8`** on the spare machine, following [Dstack Setup](#2-dstack-setup-and-configuration).
@@ -2614,7 +2619,9 @@ The new CVM needs a launcher compose rendered from the new template. Check out t
 
 #### Option B: same machine, second VMM
 
-1. **Install `dstack-vmm` `0.6.8` next to the `0.5.8` one.** First install `nodejs` and `npm` (`sudo apt install nodejs npm`), which the `0.6.8` `dstack-vmm` build needs and the `0.5.8` setup didn't install. Then follow [Dstack Setup](#2-dstack-setup-and-configuration), steps 1–4, in a separate directory: clone with `git clone https://github.com/Dstack-TEE/dstack dstack-0.6.8`, so you get `/opt/mpc/dstack-0.6.8` next to `/opt/mpc/dstack`. Run it as a second systemd unit (for example `dstack-vmm-0.6.8.service`). The key provider stays as it is; both VMMs use it.
+**Before you start:** re-run [Keep upgrades from restarting `dstack-vmm`](#keep-upgrades-from-restarting-dstack-vmm). An exclusion from an older version of this guide only matches `dstack-vmm.service`, and step 1 runs `apt install`.
+
+1. **Install `dstack-vmm` `0.6.8` next to the `0.5.8` one.** First install `nodejs` and `npm` (`sudo apt install nodejs npm`), which the `0.6.8` `dstack-vmm` build needs and the `0.5.8` setup didn't install. Then follow [Dstack Setup](#2-dstack-setup-and-configuration), steps 1–4, in a separate directory: clone with `git clone https://github.com/Dstack-TEE/dstack dstack-0.6.8`, so you get `/opt/mpc/dstack-0.6.8` next to `/opt/mpc/dstack`. Run it as a second unit named `dstack-vmm-<version>.service` (for example `dstack-vmm-0.6.8.service`), set up as in [VMM service persistence](#vmm-service-persistence). The key provider stays as it is; both VMMs use it.
 2. **Give it its own ports.** In its `vmm.toml`, change these so they don't clash with the 0.5.8 VMM:
    - `port`, for example `11000` instead of `10000`;
    - `cid_start`, for example `31000`: the CID ranges (`cid_start` to `cid_start + cid_pool_size`) of the two VMMs must not overlap;
