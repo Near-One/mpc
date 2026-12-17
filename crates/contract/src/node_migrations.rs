@@ -48,6 +48,12 @@ impl NodeMigrations {
         self.ongoing_migrations.get(account_id)
     }
 
+    pub(crate) fn ongoing_migrations(
+        &self,
+    ) -> impl Iterator<Item = (&AccountId, &DestinationNodeInfo)> {
+        self.ongoing_migrations.iter()
+    }
+
     pub fn remove_migration(&mut self, account_id: &AccountId) -> Option<DestinationNodeInfo> {
         self.ongoing_migrations.remove(account_id)
     }

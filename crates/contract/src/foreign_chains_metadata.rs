@@ -4,6 +4,8 @@ use near_mpc_contract_interface::types as dtos;
 use near_sdk::{near, store::IterableMap};
 
 use crate::foreign_chain_rpc::ForeignChainRpcWhitelist;
+use crate::node_migrations::NodeMigrations;
+use crate::primitives::participants::Participants;
 use crate::storage_keys::StorageKey;
 
 /// The TLS-key-keyed foreign-chain state: the RPC provider whitelist, the per-node chain
@@ -93,12 +95,29 @@ impl ForeignChainsMetadata {
     }
 }
 
+pub(crate) fn tls_keys_in_use(
+    participants: &Participants,
+    node_migrations: &NodeMigrations,
+) -> BTreeSet<dtos::Ed25519PublicKey> {
+    let participant_tls_keys = participants
+        .participants()
+        .iter()
+        .map(|(_, _, info)| info.tls_public_key.clone());
+    let destination_tls_keys = node_migrations
+        .ongoing_migrations()
+        .filter(|(account_id, _)| participants.is_participant(*account_id))
+        .map(|(_, migration)| migration.destination_node_info.tls_public_key.clone());
+    participant_tls_keys.chain(destination_tls_keys).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
+    use crate::primitives::test_utils;
     use near_sdk::test_utils::VMContextBuilder;
     use near_sdk::testing_env;
+    use rand::{SeedableRng, rngs::StdRng};
 
     use super::*;
 
@@ -157,5 +176,41 @@ mod tests {
         // Then
         assert!(meta.foreign_chains_configs.contains_key(&tls_key_a));
         assert!(!meta.foreign_chains_configs.contains_key(&tls_key_b));
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn tls_keys_in_use__should_include_only_participants_migration_destinations() {
+        // Given
+        testing_env!(VMContextBuilder::new().build());
+        let mut rng = StdRng::seed_from_u64(42);
+        let participants = test_utils::gen_participants(3, &mut rng);
+        let (migrating_account, _, _) = participants.participants()[0].clone();
+        let outsider: near_sdk::AccountId = "outsider.near".parse().unwrap();
+        let mut node_migrations = NodeMigrations::default();
+        node_migrations.set_destination_node_info(migrating_account, destination_with(make_key(1)));
+        node_migrations.set_destination_node_info(outsider, destination_with(make_key(2)));
+
+        // When
+        let tls_keys = tls_keys_in_use(&participants, &node_migrations);
+
+        // Then
+        let expected: BTreeSet<dtos::Ed25519PublicKey> = participants
+            .participants()
+            .iter()
+            .map(|(_, _, info)| info.tls_public_key.clone())
+            .chain([make_key(1)])
+            .collect();
+        assert_eq!(tls_keys, expected);
+    }
+
+    fn destination_with(tls_public_key: dtos::Ed25519PublicKey) -> dtos::DestinationNodeInfo {
+        dtos::DestinationNodeInfo {
+            signer_account_pk: make_key(0),
+            destination_node_info: dtos::ParticipantInfo {
+                url: test_utils::gen_participant_url(0),
+                tls_public_key,
+            },
+        }
     }
 }

@@ -235,9 +235,8 @@ impl MpcContract {
         (&self.tee_state.votes).into_dto_type()
     }
 
-    /// Private endpoint to drop votes cast by non-participants after resharing.
+    /// Drops votes from non-participants; callable by anyone in [`Running`](ProtocolContractState::Running).
     /// Attestation cleanup is handled separately by [`MpcContract::clean_invalid_attestations`].
-    #[private]
     #[handle_result]
     pub fn clean_tee_status(&mut self) -> Result<(), Error> {
         log!("clean_tee_status: signer={}", env::signer_account_id());

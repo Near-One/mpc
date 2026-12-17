@@ -71,9 +71,7 @@ impl MpcContract {
         Ok(())
     }
 
-    /// Private endpoint to drop verifier-change votes cast by non-participants
-    /// after resharing.
-    #[private]
+    /// Drops verifier-change votes from non-participants; callable by anyone in [`Running`](ProtocolContractState::Running).
     #[handle_result]
     pub fn remove_non_participant_tee_verifier_votes(&mut self) -> Result<(), Error> {
         log!(

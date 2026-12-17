@@ -217,3 +217,21 @@ method:   clean_invalid_attestations
 gas:      300.0 Tgas
 deposit:  0 NEAR
 args:     {"max_scan":7}
+
+contract: mpc.near
+method:   clean_foreign_chain_data
+gas:      300.0 Tgas
+deposit:  0 NEAR
+args:     {}
+
+contract: mpc.near
+method:   cleanup_orphaned_node_migrations
+gas:      300.0 Tgas
+deposit:  0 NEAR
+args:     {}
+
+contract: mpc.near
+method:   remove_non_participant_tee_verifier_votes
+gas:      300.0 Tgas
+deposit:  0 NEAR
+args:     {}

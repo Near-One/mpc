@@ -2,6 +2,7 @@
 //! decide which chains are available for verification.
 
 use crate::errors::{Error, InvalidState};
+use crate::foreign_chains_metadata;
 use crate::primitives::key_state::AuthenticatedParticipantId;
 use crate::state::ProtocolContractState;
 use crate::{MpcContract, MpcContractExt};
@@ -109,9 +110,7 @@ impl MpcContract {
         self.foreign_chains.get().rpc_whitelist.entries.snapshot()
     }
 
-    /// Private endpoint to clean up foreign chain policy votes and node configurations
-    /// for non-participants after resharing.
-    #[private]
+    /// Drops non-participants' foreign chain configs and RPC provider votes, keeping participants' migration destination configs; callable by anyone in [`Running`](ProtocolContractState::Running).
     #[handle_result]
     pub fn clean_foreign_chain_data(&mut self) -> Result<(), Error> {
         log!(
@@ -126,12 +125,8 @@ impl MpcContract {
             }
         };
 
-        let active_tls_keys: std::collections::BTreeSet<dtos::Ed25519PublicKey> = participants
-            .participants()
-            .iter()
-            .map(|(_, _, info)| info.tls_public_key.clone())
-            .collect();
-
+        let active_tls_keys =
+            foreign_chains_metadata::tls_keys_in_use(participants, &self.node_migrations);
         self.foreign_chains
             .get_mut()
             .remove_stale_configs(&active_tls_keys);
@@ -1146,5 +1141,43 @@ mod tests {
 
         // Then
         assert_eq!(result, not_participant(&operator));
+    }
+
+    #[test]
+    fn clean_foreign_chain_data__should_keep_config_of_ongoing_migration_destination() {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let (_context, mut contract, _) = api::test_utils::basic_setup(Curve::Secp256k1, &mut rng);
+        let operator = api::test_utils::participant_account_ids(&contract)[0].clone();
+        let destination = api::test_utils::must_attest_new_node(&mut contract, &operator, &mut rng);
+        contract.node_migrations.set_destination_node_info(
+            operator.clone(),
+            api::test_utils::destination_of(&destination),
+        );
+        register_bitcoin_as(
+            &mut contract,
+            &operator,
+            near_sdk::PublicKey::from(destination.account_public_key.clone()),
+            &mut rng,
+        )
+        .expect("migration destination of a participant can register");
+        contract.foreign_chains.get_mut().register(
+            test_utils::bogus_ed25519_public_key(&mut rng),
+            BTreeSet::from([dtos::ForeignChain::Bitcoin]).into(),
+        );
+
+        // When
+        let result = contract.clean_foreign_chain_data();
+
+        // Then
+        assert_eq!(result, Ok(()));
+        let config_keys: BTreeSet<dtos::Ed25519PublicKey> = contract
+            .foreign_chains
+            .get()
+            .foreign_chains_configs
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(config_keys, BTreeSet::from([destination.tls_public_key]));
     }
 }

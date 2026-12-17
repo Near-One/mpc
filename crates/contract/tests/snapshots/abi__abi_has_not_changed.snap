@@ -140,11 +140,8 @@ expression: abi
       },
       {
         "name": "clean_foreign_chain_data",
-        "doc": " Private endpoint to clean up foreign chain policy votes and node configurations\n for non-participants after resharing.",
+        "doc": " Drops non-participants' foreign chain configs and RPC provider votes, keeping participants' migration destination configs; callable by anyone in [`Running`](ProtocolContractState::Running).",
         "kind": "call",
-        "modifiers": [
-          "private"
-        ],
         "result": {
           "serialization_type": "json",
           "type_schema": {
@@ -180,11 +177,8 @@ expression: abi
       },
       {
         "name": "clean_tee_status",
-        "doc": " Private endpoint to drop votes cast by non-participants after resharing.\n Attestation cleanup is handled separately by [`MpcContract::clean_invalid_attestations`].",
+        "doc": " Drops votes from non-participants; callable by anyone in [`Running`](ProtocolContractState::Running).\n Attestation cleanup is handled separately by [`MpcContract::clean_invalid_attestations`].",
         "kind": "call",
-        "modifiers": [
-          "private"
-        ],
         "result": {
           "serialization_type": "json",
           "type_schema": {
@@ -194,10 +188,8 @@ expression: abi
       },
       {
         "name": "cleanup_orphaned_node_migrations",
+        "doc": " Drops backup-service and migration data of accounts that are neither participants nor prospective participants; callable by anyone outside [`NotInitialized`](ProtocolContractState::NotInitialized).",
         "kind": "call",
-        "modifiers": [
-          "private"
-        ],
         "result": {
           "serialization_type": "json",
           "type_schema": {
@@ -851,11 +843,8 @@ expression: abi
       },
       {
         "name": "remove_non_participant_tee_verifier_votes",
-        "doc": " Private endpoint to drop verifier-change votes cast by non-participants\n after resharing.",
+        "doc": " Drops verifier-change votes from non-participants; callable by anyone in [`Running`](ProtocolContractState::Running).",
         "kind": "call",
-        "modifiers": [
-          "private"
-        ],
         "result": {
           "serialization_type": "json",
           "type_schema": {

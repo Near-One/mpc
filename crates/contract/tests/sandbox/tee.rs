@@ -284,44 +284,11 @@ async fn submit_participant_info__should_accept_zero_deposit_via_function_call_k
     Ok(())
 }
 
-/// **Access control validation** - Tests that external accounts cannot call the private clean_tee_status contract method.
-/// This verifies the security boundary: only the contract itself should be able to perform internal cleanup operations.
-#[tokio::test]
-async fn test_clean_tee_status_denies_external_account_access() -> Result<()> {
-    let mut rng = StdRng::seed_from_u64(42);
-    let SandboxTestSetup {
-        worker, contract, ..
-    } = SandboxTestSetup::builder()
-        .with_protocols(ALL_PROTOCOLS)
-        .build(&mut rng)
-        .await;
-
-    // Create a new account that's not the contract
-    let external_account = worker.dev_create_account().await?;
-
-    // Try to call clean_tee_status from external account - should fail
-    let result = external_account
-        .call_mpc(contract.id())
-        .clean_tee_status()
-        .await?;
-
-    // The call should fail because it's not from the contract itself
-    assert!(!result.is_success());
-
-    // Verify the error message indicates unauthorized access
-    let failure = result
-        .into_result()
-        .expect_err("clean_tee_status must reject a non-private caller");
-    assert!(format!("{failure:?}").contains("Method clean_tee_status is private"));
-
-    Ok(())
-}
-
-/// **`clean_tee_status` when called by the contract itself** — the call succeeds and the
+/// **`clean_tee_status` when called by an external account** — the call succeeds and the
 /// endpoint leaves the stored attestations untouched. Attestation pruning is handled by the
 /// separate `clean_invalid_attestations` endpoint.
 #[tokio::test]
-async fn clean_tee_status__should_succeed_when_contract_calls_itself_and_leave_attestations_alone()
+async fn clean_tee_status__should_succeed_for_external_caller_and_leave_attestations_alone()
 -> Result<()> {
     // Given
     let mut rng = StdRng::seed_from_u64(42);
@@ -364,8 +331,12 @@ async fn clean_tee_status__should_succeed_when_contract_calls_itself_and_leave_a
     let expected_union = &additional_nodes | &participant_nodes;
     assert_eq!(tee_participants_before, expected_union);
 
-    // When: contract calls clean_tee_status on itself.
-    let result = contract.clean_tee_status().await?;
+    // When
+    let external_account = worker.dev_create_account().await?;
+    let result = external_account
+        .call_mpc(contract.id())
+        .clean_tee_status()
+        .await?;
 
     assert!(result.is_success());
 
