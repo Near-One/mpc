@@ -100,9 +100,8 @@ other values; a bypass of that check is in scope.
 - **Critical**: recovery of a private key or of enough key shares to sign;
   signature forgery or signing on behalf of another account/path; theft of
   contract funds; bypass of participant/threshold governance; bricking the
-  contract so that no vote or upgrade can recover it; a TEE node exposing
-  plaintext keyshares to its host. Reachable by any NEAR account or a
-  network attacker, or by a single malicious participant.
+  contract so that no vote or upgrade can recover it. Reachable by any NEAR
+  account or a network attacker, or by a single malicious participant.
 - **High**: key or share recovery, forgery, fund theft or a governance bypass
   that needs several colluding participants (still below the threshold);
   halting the whole network's signing or key events by a non-participant; a
@@ -112,7 +111,9 @@ other values; a bypass of that check is in scope.
   verification.
 - **Medium**: denial of service against one node or one request type by a
   non-participant; griefing that costs the attacker gas proportional to the
-  damage; leaks of non-secret but private operational data.
+  damage; leaks of non-secret but private operational data; a TEE node
+  exposing its plaintext keyshares to its host (one node's shares, with
+  threshold security still protecting the key).
 - **Low**: temporary denial of service by malicious participants; hardening
   issues without a demonstrated impact; issues needing operator
   misconfiguration on a non-TEE node.
