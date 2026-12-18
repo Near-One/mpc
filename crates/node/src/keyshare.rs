@@ -245,12 +245,9 @@ impl KeyshareStorage {
                 continue;
             }
 
-            let key_id = KeyEventId::new(keyset.epoch_id, domain.domain_id, domain.attempt);
             let keyshare = self
-                .temporary
-                .load_keyshare(key_id)
-                .await?
-                .ok_or_else(|| anyhow::anyhow!("Missing temporary keyshare {:?}", key_id))?;
+                .load_keyshare_from_temporary(keyset.epoch_id, domain)
+                .await?;
 
             keyshares.push(keyshare);
             has_temporary = true;
@@ -1163,6 +1160,34 @@ pub mod tests {
         // Now we move keyset0 to permanent storage
         let loaded1 = storage.update_permanent_keyshares(&keyset0).await.unwrap();
         assert_eq!(&loaded1, &vec![key_0]);
+    }
+
+    #[tokio::test]
+    async fn keyshare_storage__should_reject_temporary_keyshare_with_mismatched_public_key() {
+        // Given
+        let mut rng = rand::rngs::StdRng::from_seed([1u8; 32]);
+        let epoch_id = 1;
+        let stored = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        let other = test_utils::generate_dummy_keyshare(epoch_id, 1, 0, &mut rng);
+        assert_ne!(stored.public_key().unwrap(), other.public_key().unwrap());
+        let (mut storage, _tempdir) = super::generate_key_storage().await;
+        storage
+            .start_generating_key(&[], stored.key_id)
+            .await
+            .unwrap()
+            .commit_keyshare(stored)
+            .await
+            .unwrap();
+        let contract_keyset = KeysetBuilder::from_keyshares(epoch_id, &[other]).keyset();
+
+        // When
+        let get_result = storage.get_keyshares(&contract_keyset).await;
+        let update_result = storage.update_permanent_keyshares(&contract_keyset).await;
+
+        // Then
+        get_result.expect_err("mismatched temporary keyshare must not be returned");
+        update_result.expect_err("mismatched temporary keyshare must not be promoted");
+        assert_eq!(storage.permanent.load().await.unwrap(), None);
     }
 
     #[tokio::test]
