@@ -261,11 +261,11 @@ mod test {
 
     #[test]
     fn abort_no_polynomial() {
-        let poly = Polynomial::<C>::new(&[]);
+        let poly = Polynomial::<C>::new(vec![]);
         assert!(poly.is_err(), "Polynomial should be raising error");
 
         let vec = vec![Secp256K1ScalarField::zero(); 10];
-        let poly = Polynomial::<C>::new(&vec);
+        let poly = Polynomial::<C>::new(vec);
         assert!(poly.is_err(), "Polynomial should be raising error");
     }
 
@@ -289,7 +289,7 @@ mod test {
                 .push(<<C as frost_core::Ciphersuite>::Group as Group>::Field::random(&mut rng));
         }
 
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients.clone()).unwrap();
         for (a, b) in poly.get_coefficients().iter().zip(coefficients) {
             assert_eq!(*a, b);
         }
@@ -330,7 +330,7 @@ mod test {
             }
         }
 
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients).unwrap();
         // test eval_at_zero
         let point = <<C as frost_core::Ciphersuite>::Group as Group>::Field::zero();
         assert_eq!(zero_coeff, poly.eval_at_zero().unwrap().0);
@@ -378,7 +378,7 @@ mod test {
             ));
         }
 
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients).unwrap();
         let polycom = PolynomialCommitment::<C>::new(&coefficients_com).unwrap();
 
         for _ in 1..50 {
@@ -422,7 +422,7 @@ mod test {
             }
         }
 
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients).unwrap();
         let polycom = PolynomialCommitment::<C>::new(&coefficients_com).unwrap();
 
         for _ in 1..50 {
@@ -457,7 +457,7 @@ mod test {
             let commitment = <<C as frost_core::Ciphersuite>::Group as Group>::generator() * scalar;
             coefficients_com.push(CoefficientCommitment::<C>::new(commitment));
         }
-        let poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let poly = Polynomial::<C>::new(coefficients).unwrap();
         let polycom = poly.commit_polynomial().unwrap();
         for (a, b) in polycom.get_coefficients().iter().zip(coefficients_com) {
             assert_eq!(*a, b);
@@ -492,7 +492,7 @@ mod test {
             coefficients.push(rand_scalar);
         }
 
-        let mut poly = Polynomial::<C>::new(&coefficients).unwrap();
+        let mut poly = Polynomial::<C>::new(coefficients).unwrap();
         let point = <<C as frost_core::Ciphersuite>::Group as Group>::Field::zero();
         assert_ne!(zero_coeff, poly.eval_at_zero().unwrap().0);
         assert_ne!(zero_coeff, poly.eval_at_point(point).unwrap().0);
@@ -1013,5 +1013,34 @@ mod test {
         assert_zeroize_on_drop::<Polynomial<Secp256K1Sha256>>();
         assert_zeroize_on_drop::<Polynomial<Ed25519Sha512>>();
         assert_zeroize_on_drop::<Polynomial<BLS12381SHA256>>();
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn polynomial_new__should_drop_trailing_zero_coefficients() {
+        // Given
+        let coefficients = [Scalar::from(1u64), Scalar::from(2u64)];
+        let padded = [coefficients[0], coefficients[1], Scalar::ZERO, Scalar::ZERO];
+
+        // When
+        let poly = Polynomial::<C>::new(padded.to_vec()).unwrap();
+
+        // Then
+        assert_eq!(poly.get_coefficients(), coefficients);
+    }
+
+    #[test]
+    #[expect(non_snake_case)]
+    fn extend_with_zero__should_prepend_a_zero_constant_term() {
+        // Given
+        let coefficients = [Scalar::from(1u64), Scalar::from(2u64)];
+        let poly = Polynomial::<C>::new(coefficients.to_vec()).unwrap();
+
+        // When
+        let extended = poly.extend_with_zero().unwrap();
+
+        // Then
+        let expected = [Scalar::ZERO, coefficients[0], coefficients[1]];
+        assert_eq!(extended.get_coefficients(), expected);
     }
 }

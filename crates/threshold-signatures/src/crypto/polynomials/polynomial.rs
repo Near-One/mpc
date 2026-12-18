@@ -24,10 +24,7 @@ impl<C: Ciphersuite> Polynomial<C> {
     /// Constructs the polynomial out of scalars
     /// The first scalar (`coefficients[0]`) is the constant term
     /// The highest degree null coefficients are dropped
-    pub fn new(coefficients: &[Scalar<C>]) -> Result<Self, ProtocolError> {
-        if coefficients.is_empty() {
-            return Err(ProtocolError::EmptyOrZeroCoefficients);
-        }
+    pub fn new(mut coefficients: Vec<Scalar<C>>) -> Result<Self, ProtocolError> {
         // Comparing secret coefficients to zero is intentional: the scan stops at the
         // highest non-zero coefficient, so its timing reveals only the degree, which
         // the commitment to the polynomial publishes anyway.
@@ -39,23 +36,18 @@ impl<C: Ciphersuite> Polynomial<C> {
 
         // get the degree + 1 of the polynomial
         let last_non_null = coefficients.len() - count;
+        coefficients.truncate(last_non_null);
 
-        let new_coefficients = coefficients
-            .get(..last_non_null)
-            .ok_or(ProtocolError::EmptyOrZeroCoefficients)?
-            .to_vec();
-        if new_coefficients.is_empty() {
+        if coefficients.is_empty() {
             Err(ProtocolError::EmptyOrZeroCoefficients)
         } else {
-            Ok(Self {
-                coefficients: new_coefficients,
-            })
+            Ok(Self { coefficients })
         }
     }
 
     /// Returns the coefficients of the polynomial
-    pub fn get_coefficients(&self) -> Vec<Scalar<C>> {
-        self.coefficients.clone()
+    pub fn get_coefficients(&self) -> &[Scalar<C>] {
+        &self.coefficients
     }
 
     /// Creates a random polynomial p of the given degree
@@ -91,7 +83,7 @@ impl<C: Ciphersuite> Polynomial<C> {
         // * polynomial is of degree 0 and the constant term is 0
         // * polynomial degree is the max of usize, and so degree + 1 is 0
         // such cases never happen in a classic (non-malicious) implementations
-        Self::new(&coefficients)
+        Self::new(coefficients)
     }
 
     /// Returns the constant term or error in case the polynomial is empty
@@ -204,9 +196,16 @@ impl<C: Ciphersuite> Polynomial<C> {
     /// Used usually after sending a smaller polynomial to prevent serialization from
     /// failing if the constant term is the identity
     pub fn extend_with_zero(&self) -> Result<Self, ProtocolError> {
-        let mut coeffcommitment = vec![<C::Group as Group>::Field::zero()];
-        coeffcommitment.extend(self.get_coefficients());
-        Self::new(&coeffcommitment)
+        let len = self
+            .coefficients
+            .len()
+            .checked_add(1)
+            .ok_or(ProtocolError::IntegerOverflow)?;
+        // A reallocation would leave an unwiped copy behind.
+        let mut coefficients = Vec::with_capacity(len);
+        coefficients.push(<C::Group as Group>::Field::zero());
+        coefficients.extend_from_slice(&self.coefficients);
+        Self::new(coefficients)
     }
 
     fn coefficient_size() -> usize {

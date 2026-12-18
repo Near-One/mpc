@@ -291,7 +291,7 @@ async fn do_generation_many(
                 public: &big_e_i.eval_at_zero()?.value(),
             };
             let witness0 = dlog::Witness::<C> {
-                x: e.eval_at_zero()?,
+                x: e.eval_at_zero()?.0,
             };
             let my_phi_proof0 = dlog::prove_with_nonce(
                 &mut transcript.fork(b"dlog0", &me.bytes()),
@@ -303,7 +303,7 @@ async fn do_generation_many(
                 public: &big_f_i.eval_at_zero()?.value(),
             };
             let witness1 = dlog::Witness::<C> {
-                x: f.eval_at_zero()?,
+                x: f.eval_at_zero()?.0,
             };
             let my_phi_proof1 = dlog::prove_with_nonce(
                 &mut transcript.fork(b"dlog1", &me.bytes()),
@@ -508,8 +508,8 @@ async fn do_generation_many(
                 generator1: &big_f.eval_at_zero()?.value(),
                 public1: &big_c_i,
             };
-            let witness = dlogeq::Witness {
-                x: e.eval_at_zero()?,
+            let witness = dlogeq::Witness::<C> {
+                x: e.eval_at_zero()?.0,
             };
             let my_phi_proof = dlogeq::prove_with_nonce(
                 &mut transcript.fork(b"dlogeq0", &me.bytes()),
@@ -607,9 +607,7 @@ async fn do_generation_many(
         let statement = dlog::Statement::<C> {
             public: &hat_big_c_i,
         };
-        let witness = dlog::Witness::<C> {
-            x: SerializableScalar::<C>(*l0),
-        };
+        let witness = dlog::Witness::<C> { x: *l0 };
         let my_l0_phi_proof = dlog::prove_with_nonce(
             &mut transcript.fork(b"dlog2", &me.bytes()),
             statement,
@@ -1002,9 +1000,7 @@ mod test {
             dlog::Statement::<C> {
                 public: &(ProjectivePoint::GENERATOR * x),
             },
-            &dlog::Witness::<C> {
-                x: SerializableScalar(x),
-            },
+            &dlog::Witness::<C> { x },
             (k, ProjectivePoint::GENERATOR * k),
         )
         .unwrap();

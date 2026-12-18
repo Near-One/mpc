@@ -11,7 +11,7 @@ use crate::{
 };
 use frost_core::{Group, serialization::SerializableScalar};
 use subtle::ConstantTimeEq;
-use zeroize::Zeroize;
+use zeroize::ZeroizeOnDrop;
 
 /// The public statement for this proof.
 /// This statement claims knowledge of a scalar that's the discrete logarithm
@@ -64,30 +64,9 @@ impl<C: Ciphersuite> Statement<'_, C> {
 
 /// The private witness for this proof.
 /// This holds the scalar the prover needs to know.
-#[derive(Clone)]
-pub struct Witness<C: Ciphersuite>
-where
-    Scalar<C>: Zeroize,
-{
-    pub x: SerializableScalar<C>,
-}
-
-impl<C: Ciphersuite> Zeroize for Witness<C>
-where
-    Scalar<C>: Zeroize,
-{
-    fn zeroize(&mut self) {
-        self.x.0.zeroize();
-    }
-}
-
-impl<C: Ciphersuite> Drop for Witness<C>
-where
-    Scalar<C>: Zeroize,
-{
-    fn drop(&mut self) {
-        self.zeroize();
-    }
+#[derive(Clone, ZeroizeOnDrop)]
+pub struct Witness<C: Ciphersuite> {
+    pub x: Scalar<C>,
 }
 
 /// Represents a proof of the statement.
@@ -132,7 +111,6 @@ pub fn prove_with_nonce<C: Ciphersuite>(
 ) -> Result<Proof<C>, ProtocolError>
 where
     Element<C>: ConstantTimeEq,
-    Scalar<C>: Zeroize,
 {
     if statement.generator1.ct_eq(&C::Group::identity()).into() {
         return Err(ProtocolError::IdentityElement);
@@ -149,7 +127,7 @@ where
     let mut rng = transcript.challenge_then_build_rng(NEAR_DLOGEQ_CHALLENGE_LABEL);
     let e = frost_core::random_nonzero::<C, _>(&mut rng);
 
-    let s = k + e * witness.x.0;
+    let s = k + e * witness.x;
     Ok(Proof {
         e: SerializableScalar::<C>(e),
         s: SerializableScalar::<C>(s),
@@ -210,9 +188,7 @@ mod test {
             generator1: &big_h,
             public1: &(big_h * x),
         };
-        let witness = Witness {
-            x: SerializableScalar::<Secp256K1Sha256>(x),
-        };
+        let witness = Witness::<Secp256K1Sha256> { x };
 
         let k = frost_core::random_nonzero::<Secp256K1Sha256, _>(&mut rng);
         let transcript = Transcript::new(b"protocol");
@@ -237,9 +213,7 @@ mod test {
             generator1: &big_h,
             public1: &(big_h * x),
         };
-        let witness = Witness {
-            x: SerializableScalar::<Secp256K1Sha256>(x),
-        };
+        let witness = Witness::<Secp256K1Sha256> { x };
 
         let k = frost_core::random_nonzero::<Secp256K1Sha256, _>(&mut rng);
         let transcript = Transcript::new(b"protocol");
@@ -288,9 +262,7 @@ mod test {
             generator1: &<Secp256K1Sha256 as frost_core::Ciphersuite>::Group::identity(),
             public1: &(<Secp256K1Sha256 as frost_core::Ciphersuite>::Group::identity() * x),
         };
-        let witness = Witness {
-            x: SerializableScalar::<Secp256K1Sha256>(x),
-        };
+        let witness = Witness::<Secp256K1Sha256> { x };
 
         let k = frost_core::random_nonzero::<Secp256K1Sha256, _>(&mut rng);
         let transcript = Transcript::new(b"protocol");
