@@ -275,7 +275,7 @@ impl FakeMpcContractState {
         match &mut self.state {
             ProtocolContractState::Initializing(state) => {
                 self.env.set_signer(&account_id);
-                let result = match state.vote_pk(key_id, contract_extended_pk) {
+                let result = match state.vote_pk(key_id, contract_extended_pk, None) {
                     Ok(result) => result,
                     Err(e) => {
                         tracing::info!("vote_pk transaction failed: {}", e);
@@ -361,7 +361,7 @@ impl FakeMpcContractState {
         match &mut self.state {
             ProtocolContractState::Resharing(state) => {
                 self.env.set_signer(&account_id);
-                let result = match state.vote_reshared(key_id) {
+                let result = match state.vote_reshared(key_id, None) {
                     Ok(result) => result,
                     Err(e) => {
                         tracing::info!("vote_reshared transaction failed: {}", e);

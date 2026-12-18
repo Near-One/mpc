@@ -343,6 +343,18 @@ async fn broadcast_success(
     Ok(())
 }
 
+/// Binds the output to the session and to every broadcast commitment and proof.
+fn transcript_hash<C: Ciphersuite>(
+    domain_separator: &mut DomainSeparator,
+    session_id: &SessionId,
+    commitments_and_proofs_map: &ParticipantMap<
+        '_,
+        (VerifiableSecretSharingCommitment<C>, Option<Signature<C>>),
+    >,
+) -> Result<HashOutput, ProtocolError> {
+    hash::domain_separate_hash(domain_separator, &(session_id, commitments_and_proofs_map))
+}
+
 /// Performs the heart of DKG, Reshare and Refresh protocols
 #[allow(clippy::too_many_lines)]
 async fn do_keyshare<C: Ciphersuite>(
@@ -539,10 +551,10 @@ async fn do_keyshare<C: Ciphersuite>(
         chan.yield_point().await;
     }
 
-    // Binds the output to the session and to every broadcast commitment and proof.
-    let transcript_hash = hash::domain_separate_hash(
+    let transcript_hash = transcript_hash(
         &mut domain_separator,
-        &(&session_id, &commitments_and_proofs_map),
+        &session_id,
+        &commitments_and_proofs_map,
     )?;
 
     // Step 5.4 and Step 5.5

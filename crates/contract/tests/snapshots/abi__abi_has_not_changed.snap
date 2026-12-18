@@ -2457,7 +2457,7 @@ expression: abi
       },
       {
         "name": "vote_pk",
-        "doc": " Casts a vote for `public_key` for the attempt identified by `key_event_id`.\n\n The effect of this method is either:\n  - Returns error (which aborts with no changes), if there is no active key generation\n    attempt (including if the attempt timed out), if the signer is not a participant, or if\n    the key_event_id corresponds to a different domain, different epoch, or different attempt\n    from the current key generation attempt.\n  - Returns Ok(()), with one of the following changes:\n    - A vote has been collected but we don't have enough votes yet.\n    - This vote is for a public key that disagrees from an earlier voted public key, causing\n      the attempt to abort; another call to [`Self::start_keygen_instance`] is then\n      necessary.\n    - Everyone has now voted for the same public key; the state transitions into generating a\n      key for the next domain.\n    - Same as the last case, except that all domains have a generated key now, and the state\n      transitions into Running with the newly generated keys.",
+        "doc": " Casts a vote for `public_key` for the attempt identified by `key_event_id`.\n\n `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a\n hash is accepted next to any hash for now.\n\n The effect of this method is either:\n  - Returns error (which aborts with no changes), if there is no active key generation\n    attempt (including if the attempt timed out), if the signer is not a participant, or if\n    the key_event_id corresponds to a different domain, different epoch, or different attempt\n    from the current key generation attempt.\n  - Returns Ok(()), with one of the following changes:\n    - A vote has been collected but we don't have enough votes yet.\n    - This vote is for a public key or a transcript hash that disagrees from an earlier\n      vote, causing the attempt to abort; another call to [`Self::start_keygen_instance`]\n      is then necessary.\n    - Everyone has now voted for the same public key; the state transitions into generating a\n      key for the next domain.\n    - Same as the last case, except that all domains have a generated key now, and the state\n      transitions into Running with the newly generated keys.",
         "kind": "call",
         "params": {
           "serialization_type": "json",
@@ -2472,6 +2472,19 @@ expression: abi
               "name": "public_key",
               "type_schema": {
                 "$ref": "#/definitions/PublicKey"
+              }
+            },
+            {
+              "name": "transcript_hash",
+              "type_schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/DkgTranscriptHash"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           ]
@@ -2529,7 +2542,7 @@ expression: abi
       },
       {
         "name": "vote_reshared",
-        "doc": " Casts a vote for the successful resharing of the attempt identified by `key_event_id`.\n\n The effect of this method is either:\n  - Returns error (which aborts with no changes), if there is no active key resharing attempt\n    (including if the attempt timed out), if the signer is not a participant, or if the\n    key_event_id corresponds to a different domain, different epoch, or different attempt\n    from the current key resharing attempt.\n  - Returns Ok(()), with one of the following changes:\n    - A vote has been collected but we don't have enough votes yet.\n    - Everyone has now voted; the state transitions into resharing the key for the next\n      domain.\n    - Same as the last case, except that all domains' keys have been reshared now, and the\n      state transitions into Running with the newly reshared keys.",
+        "doc": " Casts a vote for the successful resharing of the attempt identified by `key_event_id`.\n\n `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a\n hash is accepted next to any hash for now.\n\n The effect of this method is either:\n  - Returns error (which aborts with no changes), if there is no active key resharing attempt\n    (including if the attempt timed out), if the signer is not a participant, or if the\n    key_event_id corresponds to a different domain, different epoch, or different attempt\n    from the current key resharing attempt.\n  - Returns Ok(()), with one of the following changes:\n    - A vote has been collected but we don't have enough votes yet.\n    - This vote is for a transcript hash that disagrees from an earlier voted transcript\n      hash, causing the attempt to abort; another call to\n      [`Self::start_reshare_instance`] is then necessary.\n    - Everyone has now voted; the state transitions into resharing the key for the next\n      domain.\n    - Same as the last case, except that all domains' keys have been reshared now, and the\n      state transitions into Running with the newly reshared keys.",
         "kind": "call",
         "params": {
           "serialization_type": "json",
@@ -2538,6 +2551,19 @@ expression: abi
               "name": "key_event_id",
               "type_schema": {
                 "$ref": "#/definitions/KeyEventId"
+              }
+            },
+            {
+              "name": "transcript_hash",
+              "type_schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/DkgTranscriptHash"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             }
           ]
@@ -3375,6 +3401,12 @@ expression: abi
               ]
             }
           }
+        },
+        "DkgTranscriptHash": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 64,
+          "pattern": "^[0-9a-fA-F]+$"
         },
         "DockerImageHash": {
           "type": "string",

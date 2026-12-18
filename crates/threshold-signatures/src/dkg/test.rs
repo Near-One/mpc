@@ -2,11 +2,14 @@ use super::hash;
 use crate::DKG_MAX_INCOMING_BUFFER_ENTRIES;
 use crate::crypto::ciphersuite::Ciphersuite;
 use crate::crypto::hash::{DomainSeparator, HashOutput};
+use crate::crypto::polynomials::Polynomial;
+use crate::crypto::session_id::SessionId;
 use crate::errors::InitializationError;
-use crate::participants::{Participant, ParticipantList};
+use crate::participants::{Participant, ParticipantList, ParticipantMap};
 use crate::test_utils::MockCryptoRng;
 use crate::test_utils::{self, GenOutput, GenProtocol};
 use crate::{DkgOutput, KeygenOutput, ReconstructionThreshold};
+use frost_core::keys::VerifiableSecretSharingCommitment;
 use frost_core::{Field, Group};
 use rand_core::{CryptoRng, SeedableRng};
 use rstest::rstest;
@@ -289,6 +292,48 @@ fn keygen__should_output_different_transcript_hashes_for_different_runs() {
 
     // Then
     assert_ne!(first[0], second[0]);
+}
+
+fn random_commitment(rng: &mut MockCryptoRng) -> VerifiableSecretSharingCommitment<Suite> {
+    let polynomial =
+        Polynomial::<Suite>::generate_polynomial(None, TRANSCRIPT_TEST_THRESHOLD - 1, rng).unwrap();
+    let commitment = super::generate_coefficient_commitment(&polynomial).unwrap();
+    VerifiableSecretSharingCommitment::new(commitment.get_coefficients())
+}
+
+#[test]
+fn transcript_hash__should_differ_when_one_commitment_differs_in_the_same_session() {
+    // Given
+    let mut rng = MockCryptoRng::seed_from_u64(42);
+    let participants = test_utils::generate_participants(4);
+    let participant_list = ParticipantList::new(&participants).unwrap();
+    let session_id: SessionId = hash::hash(&"session").unwrap().into();
+    let commitments: Vec<_> = participants
+        .iter()
+        .map(|_| random_commitment(&mut rng))
+        .collect();
+
+    let mut honest_view = ParticipantMap::new(&participant_list);
+    let mut split_view = ParticipantMap::new(&participant_list);
+    for (p, commitment) in participants.iter().zip(&commitments) {
+        honest_view.put(*p, (commitment.clone(), None));
+        // The last participant shows a different commitment in the split view.
+        let seen = if p == participants.last().unwrap() {
+            random_commitment(&mut rng)
+        } else {
+            commitment.clone()
+        };
+        split_view.put(*p, (seen, None));
+    }
+
+    // When
+    let honest_hash =
+        super::transcript_hash(&mut DomainSeparator::new(), &session_id, &honest_view).unwrap();
+    let split_hash =
+        super::transcript_hash(&mut DomainSeparator::new(), &session_id, &split_view).unwrap();
+
+    // Then
+    assert_ne!(honest_hash, split_hash);
 }
 
 #[rstest]

@@ -120,7 +120,7 @@ pub async fn keygen_computation_inner(
     );
     chain_txn_sender
         .send(ChainSendTransactionRequest::VotePk(
-            contract_args::VotePkArgs::new(key_id, public_key),
+            contract_args::VotePkArgs::new(key_id, public_key, None),
         ))
         .await?;
     Ok(())
@@ -358,7 +358,7 @@ async fn resharing_computation_inner(
     );
     chain_txn_sender
         .send(ChainSendTransactionRequest::VoteReshared(
-            contract_args::VoteResharedArgs::new(key_id),
+            contract_args::VoteResharedArgs::new(key_id, None),
         ))
         .await?;
     Ok(())

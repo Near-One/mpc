@@ -126,7 +126,7 @@ $\quad$ `+++` Each $P_i$ asserts that $\mathit{pk} = \mathit{OldPK}$
 
 5.5 Each $P_i$ waits to receive $\mathsf{success_j}$ from every participant $P_j$.
 
-**Output:** the keypair $(\mathit{sk}_i, \mathit{pk})$ and the transcript hash $H_4(\mathit{sid}, (C_j, R_j, s_j)_{j})$ of the values delivered by the reliable broadcast in step 4.1.
+**Output:** the keypair $(\mathit{sk}_ i, \mathit{pk})$ and the transcript hash $H_4(\mathit{sid}, (C_j, R_j, s_j)_ {j})$ of the values delivered by the reliable broadcast in step 4.1.
 
 The transcript hash lets the caller detect a split view of the reliable broadcast. The broadcast guarantees agreement only up to $\mathsf{MaxFaulty}$ malicious participants, so the participants must compare their transcript hashes over an independent channel and reject the output on a mismatch.
 

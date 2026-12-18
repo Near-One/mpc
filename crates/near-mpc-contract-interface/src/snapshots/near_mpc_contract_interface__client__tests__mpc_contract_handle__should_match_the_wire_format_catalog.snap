@@ -108,7 +108,7 @@ contract: mpc.near
 method:   vote_pk
 gas:      300.0 Tgas
 deposit:  0 NEAR
-args:     {"key_event_id":{"epoch_id":7,"domain_id":0,"attempt_id":0},"public_key":"ed25519:US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx"}
+args:     {"key_event_id":{"epoch_id":7,"domain_id":0,"attempt_id":0},"public_key":"ed25519:US517G5965aydkZ46HS38QLi7UQiSojurfbQfKCELFx","transcript_hash":"0707070707070707070707070707070707070707070707070707070707070707"}
 
 contract: mpc.near
 method:   vote_new_parameters
@@ -126,7 +126,7 @@ contract: mpc.near
 method:   vote_reshared
 gas:      300.0 Tgas
 deposit:  0 NEAR
-args:     {"key_event_id":{"epoch_id":7,"domain_id":0,"attempt_id":0}}
+args:     {"key_event_id":{"epoch_id":7,"domain_id":0,"attempt_id":0},"transcript_hash":"0707070707070707070707070707070707070707070707070707070707070707"}
 
 contract: mpc.near
 method:   vote_cancel_keygen

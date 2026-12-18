@@ -194,6 +194,12 @@ pub type NodeImageHash = DockerImageHash;
 pub const MPC_IMAGE_HASH_EVENT: &str = "mpc-image-digest";
 
 define_hash!(
+    /// Hash of the DKG transcript a participant agreed on during a key event attempt.
+    DkgTranscriptHash,
+    32
+);
+
+define_hash!(
     /// Hash of the launcher's Docker Compose file used to run the MPC node in the TEE environment.
     /// It is computed from the launcher's Docker Compose template populated with the launcher image
     /// hash, the MPC node's Docker image hash, the account id of the contract the node serves and

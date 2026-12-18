@@ -6,6 +6,7 @@ use crate::primitives::key_state::KeyEventId;
 use crate::primitives::key_state::{AttemptId, EpochId};
 use crate::primitives::thresholds::GovernanceThresholdParameters;
 use crate::state::AuthenticatedParticipantId;
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_contract_interface::types::{BlockCount, BlockHeight, DomainConfig, DomainId};
 use near_sdk::{env, log, near};
 use std::collections::BTreeSet;
@@ -114,20 +115,22 @@ impl KeyEvent {
 
     /// Casts a vote for `public_key` in `key_event_id`.
     /// Fails if `signer` is not a candidate, if the candidate already voted or if there is no active key event.
-    /// If this vote disagrees with an earlier vote on the public key, aborts the current attempt.
+    /// If this vote disagrees with an earlier vote on the public key or on the transcript hash,
+    /// aborts the current attempt.
     /// Otherwise, returns true iff all participants have voted for the same public key.
     pub fn vote_success(
         &mut self,
         key_event_id: &KeyEventId,
         public_key: PublicKeyExtended,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<bool, Error> {
         let candidate = self.verify_vote(key_event_id)?;
-        match self
-            .instance
-            .as_mut()
-            .unwrap()
-            .vote_success(candidate, public_key)?
-        {
+        let result =
+            self.instance
+                .as_mut()
+                .unwrap()
+                .vote_success(candidate, public_key, transcript_hash)?;
+        match result {
             VoteSuccessResult::Voted(count) => {
                 if count == self.parameters.participants().len() {
                     Ok(true)
@@ -135,8 +138,9 @@ impl KeyEvent {
                     Ok(false)
                 }
             }
-            VoteSuccessResult::PublicKeyDisagreement => {
-                log!("Public key disagreement; aborting key event instance.");
+            VoteSuccessResult::PublicKeyDisagreement
+            | VoteSuccessResult::TranscriptHashDisagreement => {
+                log!("{result:?}; aborting key event instance.");
                 self.instance = None;
                 Ok(false)
             }
@@ -237,6 +241,8 @@ enum VoteSuccessResult {
     Voted(usize),
     /// Participants disagreed on the public key, consensus failed.
     PublicKeyDisagreement,
+    /// Participants disagreed on the DKG transcript hash, consensus failed.
+    TranscriptHashDisagreement,
 }
 
 /// State for a single attempt at generating or resharing a key.
@@ -253,6 +259,8 @@ pub struct KeyEventInstance {
     completed: BTreeSet<AuthenticatedParticipantId>,
     /// The public key currently voted for. This is None iff no one has voted.
     public_key: Option<PublicKeyExtended>,
+    /// `None` until a vote carries a hash. Votes without one leave it unchanged.
+    transcript_hash: Option<DkgTranscriptHash>,
 }
 
 impl KeyEventInstance {
@@ -264,6 +272,7 @@ impl KeyEventInstance {
             expires_on: started_in + BlockCount::from(1) + timeout_blocks,
             completed: BTreeSet::new(),
             public_key: None,
+            transcript_hash: None,
         }
     }
     pub fn completed(&self) -> &BTreeSet<AuthenticatedParticipantId> {
@@ -288,14 +297,19 @@ impl KeyEventInstance {
     }
 
     /// Commits the vote of `candidate` to `public_key`, returning either Voted with the number of
-    /// votes already cast, or PublicKeyDisagreement if this vote conflicts with an earlier vote's
-    /// public key.
+    /// votes already cast, or a disagreement if this vote conflicts with an earlier vote's public
+    /// key or transcript hash. A vote without a transcript hash agrees with any hash.
     /// Fails if the candidate already submitted a vote.
     fn vote_success(
         &mut self,
         candidate: AuthenticatedParticipantId,
         public_key: PublicKeyExtended,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<VoteSuccessResult, Error> {
+        // A participant that already voted must not be able to abort the attempt.
+        if self.completed.contains(&candidate) {
+            return Err(VoteError::VoteAlreadySubmitted.into());
+        }
         if let Some(existing_public_key) = &self.public_key {
             if existing_public_key != &public_key {
                 return Ok(VoteSuccessResult::PublicKeyDisagreement);
@@ -303,9 +317,14 @@ impl KeyEventInstance {
         } else {
             self.public_key = Some(public_key);
         }
-        // return error if the candidate alredy submitted a vote.
-        if self.completed.contains(&candidate) {
-            return Err(VoteError::VoteAlreadySubmitted.into());
+        // TODO(#5637): require the transcript hash once all nodes run a release that sends it.
+        if let Some(transcript_hash) = transcript_hash {
+            match self.transcript_hash {
+                Some(existing) if existing != transcript_hash => {
+                    return Ok(VoteSuccessResult::TranscriptHashDisagreement);
+                }
+                _ => self.transcript_hash = Some(transcript_hash),
+            }
         }
         // label candidate as complete
         self.completed.insert(candidate.clone());

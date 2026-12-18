@@ -19,6 +19,7 @@ use crate::primitives::{
     },
 };
 use initializing::InitializingContractState;
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_account_id::AccountId;
 use near_mpc_contract_interface::types::{BlockCount, DomainConfig, DomainId};
 use near_sdk::{env, near};
@@ -92,9 +93,10 @@ impl ProtocolContractState {
     pub fn vote_reshared(
         &mut self,
         key_event_id: KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<Option<ProtocolContractState>, Error> {
         self.resharing_mut()?
-            .vote_reshared(key_event_id)
+            .vote_reshared(key_event_id, transcript_hash)
             .map(|x| x.map(ProtocolContractState::Running))
     }
 
@@ -111,9 +113,10 @@ impl ProtocolContractState {
         &mut self,
         key_event_id: KeyEventId,
         public_key: PublicKeyExtended,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<Option<ProtocolContractState>, Error> {
         self.initializing_mut()?
-            .vote_pk(key_event_id, public_key)
+            .vote_pk(key_event_id, public_key, transcript_hash)
             .map(|x| x.map(ProtocolContractState::Running))
     }
 

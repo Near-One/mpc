@@ -7,6 +7,7 @@ use crate::primitives::key_state::{
     AuthenticatedParticipantId, EpochId, KeyEventId, KeyForDomain, Keyset,
 };
 use crate::primitives::participants::IdentifiesParticipant;
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_contract_interface::types::{BlockCount, DomainId, ParticipantCount};
 use near_sdk::near;
 use std::collections::BTreeSet;
@@ -74,10 +75,11 @@ impl InitializingContractState {
         &mut self,
         key_event_id: KeyEventId,
         public_key: PublicKeyExtended,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<Option<RunningContractState>, Error> {
         if self
             .generating_key
-            .vote_success(&key_event_id, public_key.clone())?
+            .vote_success(&key_event_id, public_key.clone(), transcript_hash)?
         {
             self.generated_keys.push(KeyForDomain {
                 domain_id: key_event_id.domain_id,
@@ -148,18 +150,133 @@ impl InitializingContractState {
 }
 
 #[cfg(test)]
+#[expect(non_snake_case)]
 pub mod tests {
+    use super::InitializingContractState;
+    use crate::errors::{Error, VoteError};
     use crate::primitives;
     use crate::primitives::key_state::{AttemptId, KeyEventId};
     use crate::primitives::test_utils::NUM_PROTOCOLS;
     use crate::state::key_event::tests;
     use crate::state::running::RunningContractState;
     use crate::state::test_utils;
+    use mpc_primitives::hash::DkgTranscriptHash;
     use near_account_id::AccountId;
     use near_mpc_contract_interface::types::{BlockCount, DomainId};
     use rand::{SeedableRng, rngs::StdRng};
     use rstest::rstest;
     use std::collections::BTreeSet;
+
+    /// Starts the first attempt and returns its id with the participant accounts.
+    fn start_first_attempt(
+        env: &mut tests::Environment,
+        state: &mut InitializingContractState,
+    ) -> (KeyEventId, Vec<AccountId>) {
+        let leader = tests::find_leader(&state.generating_key);
+        env.set_signer(&leader.0);
+        let key_event_id = KeyEventId {
+            attempt_id: AttemptId::new(),
+            domain_id: state.generating_key.domain_id(),
+            epoch_id: state.epoch_id,
+        };
+        state.start(key_event_id, BlockCount::from(0)).unwrap();
+        let accounts =
+            test_utils::account_ids(state.generating_key.proposed_parameters().participants());
+        (key_event_id, accounts)
+    }
+
+    #[rstest]
+    #[case::consecutive_votes(vec![Some(1)])]
+    #[case::after_a_vote_without_a_hash(vec![None, Some(1)])]
+    #[case::across_a_vote_without_a_hash(vec![Some(1), None])]
+    fn vote_pk__should_abort_the_attempt_when_transcript_hashes_differ(
+        #[case] earlier_votes: Vec<Option<u8>>,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_initializing_state(1, 0, &mut rng);
+        let (key_event_id, accounts) = start_first_attempt(&mut env, &mut state);
+        let pk = primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng);
+        for (account, hash_byte) in accounts.iter().zip(&earlier_votes) {
+            env.set_signer(account);
+            let transcript_hash = hash_byte.map(|byte| DkgTranscriptHash::new([byte; 32]));
+            state
+                .vote_pk(key_event_id, pk.clone(), transcript_hash)
+                .unwrap();
+        }
+
+        // When
+        env.set_signer(&accounts[earlier_votes.len()]);
+        let result = state.vote_pk(key_event_id, pk, Some(DkgTranscriptHash::new([2; 32])));
+
+        // Then
+        assert_eq!(result.unwrap(), None);
+        assert!(!state.generating_key.is_active());
+    }
+
+    #[rstest]
+    #[case::hash_on_the_first_vote(0)]
+    #[case::no_hash_on_the_first_vote(1)]
+    fn vote_pk__should_accept_votes_without_a_transcript_hash_next_to_votes_with_one(
+        #[case] hash_parity: usize,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_initializing_state(1, 0, &mut rng);
+        let (key_event_id, accounts) = start_first_attempt(&mut env, &mut state);
+        let pk = primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng);
+
+        // When
+        let mut running = None;
+        for (i, account) in accounts.iter().enumerate() {
+            env.set_signer(account);
+            let transcript_hash = (i % 2 == hash_parity).then_some(DkgTranscriptHash::new([1; 32]));
+            running = state
+                .vote_pk(key_event_id, pk.clone(), transcript_hash)
+                .unwrap();
+        }
+
+        // Then
+        assert!(running.is_some());
+    }
+
+    #[rstest]
+    #[case::with_a_different_public_key(true, 1)]
+    #[case::with_a_different_transcript_hash(false, 2)]
+    fn vote_pk__should_reject_a_repeated_vote_and_keep_the_attempt_active(
+        #[case] different_public_key: bool,
+        #[case] second_hash_byte: u8,
+    ) {
+        // Given
+        let mut rng = StdRng::seed_from_u64(42);
+        let (mut env, mut state) = test_utils::gen_initializing_state(1, 0, &mut rng);
+        let (key_event_id, accounts) = start_first_attempt(&mut env, &mut state);
+        let pk = primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng);
+        env.set_signer(&accounts[0]);
+        state
+            .vote_pk(
+                key_event_id,
+                pk.clone(),
+                Some(DkgTranscriptHash::new([1; 32])),
+            )
+            .unwrap();
+        let second_pk = if different_public_key {
+            primitives::test_utils::bogus_ed25519_public_key_extended(&mut rng)
+        } else {
+            pk
+        };
+
+        // When
+        let result = state.vote_pk(
+            key_event_id,
+            second_pk,
+            Some(DkgTranscriptHash::new([second_hash_byte; 32])),
+        );
+
+        // Then
+        assert_eq!(result, Err(Error::from(VoteError::VoteAlreadySubmitted)));
+        assert!(state.generating_key.is_active());
+    }
 
     fn test_initializing_contract_state_for(
         num_domains: usize,
@@ -194,6 +311,7 @@ pub mod tests {
                     .vote_pk(
                         first_key_event_id,
                         primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                        None,
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(first_key_event_id).unwrap_err();
@@ -223,6 +341,7 @@ pub mod tests {
                     .vote_pk(
                         key_event,
                         primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                        None,
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
@@ -237,6 +356,7 @@ pub mod tests {
                     .vote_pk(
                         key_event,
                         primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                        None,
                     )
                     .unwrap_err();
                 let _ = state.vote_abort(key_event).unwrap_err();
@@ -273,6 +393,7 @@ pub mod tests {
                         .vote_pk(
                             bad_key_event,
                             primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                            None,
                         )
                         .unwrap_err();
                     let _ = state.vote_abort(bad_key_event).unwrap_err();
@@ -286,6 +407,7 @@ pub mod tests {
                 let res = state.vote_pk(
                     key_event,
                     primitives::test_utils::bogus_ed25519_public_key_extended(rng),
+                    None,
                 );
                 // the first vote goes through, the second vote resets the instance; the third and subsequent ones fail.
                 if j < 2 {
@@ -317,7 +439,7 @@ pub mod tests {
                 env.set_signer(&c);
                 assert!(resulting_running_state.is_none());
                 assert_eq!(state.generating_key.num_completed(), i);
-                resulting_running_state = state.vote_pk(key_event, pk.clone()).unwrap();
+                resulting_running_state = state.vote_pk(key_event, pk.clone(), None).unwrap();
                 let _ = state.vote_abort(key_event).unwrap_err();
             }
         }
@@ -383,7 +505,7 @@ pub mod tests {
             .value() as usize;
         for (account, _, _) in &participants {
             env.set_signer(account);
-            state.vote_pk(first_key_event_id, pk.clone()).unwrap();
+            state.vote_pk(first_key_event_id, pk.clone(), None).unwrap();
         }
 
         // we should have 3 keys now.

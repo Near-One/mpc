@@ -59,6 +59,7 @@ use crate::types::{
     TeeVerifierCodeHash, Update, UpdateHash, VerifyForeignTransactionRequest,
     VerifyForeignTransactionRequestArgs, VerifyForeignTransactionResponse, YieldIndex,
 };
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_bounded_collections::NonEmptyBTreeMap;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -332,8 +333,9 @@ impl<C: CallContract> MpcContractHandle<C> {
         &self,
         key_event_id: KeyEventId,
         public_key: PublicKey,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key))?;
+        let args = serde_json::to_vec(&VotePkArgs::new(key_event_id, public_key, transcript_hash))?;
         self.call(FunctionCallArgs::no_deposit(VOTE_PK, args, MAX_GAS))
             .await
     }
@@ -368,8 +370,9 @@ impl<C: CallContract> MpcContractHandle<C> {
     pub async fn vote_reshared(
         &self,
         key_event_id: KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<C::Output, MpcContractHandleError<C::Error>> {
-        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id))?;
+        let args = serde_json::to_vec(&VoteResharedArgs::new(key_event_id, transcript_hash))?;
         self.call(FunctionCallArgs::no_deposit(VOTE_RESHARED, args, MAX_GAS))
             .await
     }
@@ -839,6 +842,7 @@ mod tests {
         VerifyForeignTransactionRequest, VerifyForeignTransactionRequestArgs,
         VerifyForeignTransactionResponse,
     };
+    use mpc_primitives::hash::DkgTranscriptHash;
     use near_contract_transport::{
         CallContract, FunctionCallArgs, NearToken, ObservedState, mock::MockViewContract,
     };
@@ -1075,6 +1079,7 @@ mod tests {
             .vote_pk(
                 key_event_id,
                 PublicKey::Ed25519(Ed25519PublicKey::from([7u8; 32])),
+                Some(DkgTranscriptHash::new([7u8; 32])),
             )
             .await
             .unwrap();
@@ -1089,7 +1094,10 @@ mod tests {
             .await
             .unwrap();
         handle.start_reshare_instance(key_event_id).await.unwrap();
-        handle.vote_reshared(key_event_id).await.unwrap();
+        handle
+            .vote_reshared(key_event_id, Some(DkgTranscriptHash::new([7u8; 32])))
+            .await
+            .unwrap();
         handle.vote_cancel_keygen(DomainId(7)).await.unwrap();
         handle.vote_cancel_resharing().await.unwrap();
         handle

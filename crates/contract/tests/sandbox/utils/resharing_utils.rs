@@ -128,7 +128,7 @@ pub async fn vote_reshared(
     key_event_id: KeyEventId,
 ) -> anyhow::Result<()> {
     transactions::execute_async_handle_calls(accounts, contract, |handle| async move {
-        handle.vote_reshared(key_event_id).await
+        handle.vote_reshared(key_event_id, None).await
     })
     .await
 }

@@ -4,6 +4,7 @@
 use crate::crypto_shared::types::PublicKeyExtendedConversionError;
 use crate::errors::{Error, InvalidParameters};
 use crate::{MpcContract, MpcContractExt};
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_mpc_contract_interface::types::{self as dtos};
 use near_sdk::{Gas, env, log, near};
 
@@ -23,6 +24,9 @@ impl MpcContract {
 
     /// Casts a vote for `public_key` for the attempt identified by `key_event_id`.
     ///
+    /// `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a
+    /// hash is accepted next to any hash for now.
+    ///
     /// The effect of this method is either:
     ///  - Returns error (which aborts with no changes), if there is no active key generation
     ///    attempt (including if the attempt timed out), if the signer is not a participant, or if
@@ -30,9 +34,9 @@ impl MpcContract {
     ///    from the current key generation attempt.
     ///  - Returns Ok(()), with one of the following changes:
     ///    - A vote has been collected but we don't have enough votes yet.
-    ///    - This vote is for a public key that disagrees from an earlier voted public key, causing
-    ///      the attempt to abort; another call to [`Self::start_keygen_instance`] is then
-    ///      necessary.
+    ///    - This vote is for a public key or a transcript hash that disagrees from an earlier
+    ///      vote, causing the attempt to abort; another call to [`Self::start_keygen_instance`]
+    ///      is then necessary.
     ///    - Everyone has now voted for the same public key; the state transitions into generating a
     ///      key for the next domain.
     ///    - Same as the last case, except that all domains have a generated key now, and the state
@@ -42,12 +46,14 @@ impl MpcContract {
         &mut self,
         key_event_id: dtos::KeyEventId,
         public_key: dtos::PublicKey,
+        transcript_hash: Option<DkgTranscriptHash>,
     ) -> Result<(), Error> {
         log!(
-            "vote_pk: signer={}, key_event_id={:?}, public_key={:?}",
+            "vote_pk: signer={}, key_event_id={:?}, public_key={:?}, transcript_hash={:?}",
             env::signer_account_id(),
             key_event_id,
             public_key,
+            transcript_hash,
         );
 
         self.assert_caller_is_attested_participant_and_protocol_active();
@@ -61,7 +67,10 @@ impl MpcContract {
                     }
                 })?;
 
-        if let Some(new_state) = self.protocol_state.vote_pk(key_event_id, extended_key)? {
+        if let Some(new_state) =
+            self.protocol_state
+                .vote_pk(key_event_id, extended_key, transcript_hash)?
+        {
             self.protocol_state = new_state;
         }
 
@@ -84,6 +93,9 @@ impl MpcContract {
 
     /// Casts a vote for the successful resharing of the attempt identified by `key_event_id`.
     ///
+    /// `transcript_hash` is the hash of the DKG transcript the signer observed. A vote without a
+    /// hash is accepted next to any hash for now.
+    ///
     /// The effect of this method is either:
     ///  - Returns error (which aborts with no changes), if there is no active key resharing attempt
     ///    (including if the attempt timed out), if the signer is not a participant, or if the
@@ -91,21 +103,32 @@ impl MpcContract {
     ///    from the current key resharing attempt.
     ///  - Returns Ok(()), with one of the following changes:
     ///    - A vote has been collected but we don't have enough votes yet.
+    ///    - This vote is for a transcript hash that disagrees from an earlier voted transcript
+    ///      hash, causing the attempt to abort; another call to
+    ///      [`Self::start_reshare_instance`] is then necessary.
     ///    - Everyone has now voted; the state transitions into resharing the key for the next
     ///      domain.
     ///    - Same as the last case, except that all domains' keys have been reshared now, and the
     ///      state transitions into Running with the newly reshared keys.
     #[handle_result]
-    pub fn vote_reshared(&mut self, key_event_id: dtos::KeyEventId) -> Result<(), Error> {
+    pub fn vote_reshared(
+        &mut self,
+        key_event_id: dtos::KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
+    ) -> Result<(), Error> {
         log!(
-            "vote_reshared: signer={}, resharing_id={:?}",
+            "vote_reshared: signer={}, resharing_id={:?}, transcript_hash={:?}",
             env::signer_account_id(),
             key_event_id,
+            transcript_hash,
         );
 
         self.assert_caller_is_attested_participant_and_protocol_active();
 
-        if let Some(new_state) = self.protocol_state.vote_reshared(key_event_id)? {
+        if let Some(new_state) = self
+            .protocol_state
+            .vote_reshared(key_event_id, transcript_hash)?
+        {
             // Resharing has concluded, transition to running state
             self.protocol_state = new_state;
             self.parameters_votes.clear();

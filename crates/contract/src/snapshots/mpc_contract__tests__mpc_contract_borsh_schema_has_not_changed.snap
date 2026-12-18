@@ -228,6 +228,13 @@ BorshSchemaContainer {
                 ],
             ),
         },
+        "DkgTranscriptHash": Struct {
+            fields: UnnamedFields(
+                [
+                    "[u8; 32]",
+                ],
+            ),
+        },
         "DockerImageHash": Struct {
             fields: UnnamedFields(
                 [
@@ -481,6 +488,10 @@ BorshSchemaContainer {
                         "public_key",
                         "Option<PublicKeyExtended>",
                     ),
+                    (
+                        "transcript_hash",
+                        "Option<DkgTranscriptHash>",
+                    ),
                 ],
             ),
         },
@@ -647,6 +658,21 @@ BorshSchemaContainer {
                     ),
                 ],
             ),
+        },
+        "Option<DkgTranscriptHash>": Enum {
+            tag_width: 1,
+            variants: [
+                (
+                    0,
+                    "None",
+                    "()",
+                ),
+                (
+                    1,
+                    "Some",
+                    "DkgTranscriptHash",
+                ),
+            ],
         },
         "Option<EpochId>": Enum {
             tag_width: 1,
