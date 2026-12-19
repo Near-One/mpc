@@ -7,7 +7,7 @@ voting and share the generated payload with operators. It builds the
 ## Usage
 
 ```bash
-cargo run -p proposal-generator -- crates/proposal-generator/proposals/testnet-rpc-whitelist.toml
+cargo run -p proposal-generator -- crates/proposal-generator/proposals/testnet-rpc-whitelist-2026-10-08-solana-public.toml
 ```
 
 Prints the `vote_update_foreign_chain_providers` call argument, so the transaction

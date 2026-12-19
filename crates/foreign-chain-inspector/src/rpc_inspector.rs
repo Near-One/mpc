@@ -1,4 +1,3 @@
-use crate::abstract_chain::inspector::Abstract;
 use crate::adi::inspector::Adi;
 use crate::aptos::inspector::AptosInspector;
 use crate::arbitrum::inspector::Arbitrum;
@@ -20,7 +19,6 @@ use foreign_chain_rpc_interfaces::sui::GrpcSuiClient;
 
 #[derive(Clone)]
 pub enum RpcInspector {
-    Abstract(EvmInspector<HttpClient, Abstract>),
     Adi(EvmInspector<HttpClient, Adi>),
     Aptos(AptosInspector<ReqwestAptosClient>),
     Arbitrum(EvmInspector<HttpClient, Arbitrum>),
@@ -40,7 +38,6 @@ pub enum RpcInspector {
 impl NetworkFingerprintInspector for RpcInspector {
     async fn network_fingerprint(&self) -> Result<NetworkFingerprint, ForeignChainInspectionError> {
         match self {
-            Self::Abstract(inspector) => inspector.network_fingerprint().await,
             Self::Adi(inspector) => inspector.network_fingerprint().await,
             Self::Aptos(inspector) => inspector.network_fingerprint().await,
             Self::Arbitrum(inspector) => inspector.network_fingerprint().await,
@@ -60,7 +57,6 @@ impl NetworkFingerprintInspector for RpcInspector {
 
     fn canonical_fingerprint(&self, fingerprint: &str) -> NetworkFingerprint {
         match self {
-            Self::Abstract(inspector) => inspector.canonical_fingerprint(fingerprint),
             Self::Adi(inspector) => inspector.canonical_fingerprint(fingerprint),
             Self::Aptos(inspector) => inspector.canonical_fingerprint(fingerprint),
             Self::Arbitrum(inspector) => inspector.canonical_fingerprint(fingerprint),

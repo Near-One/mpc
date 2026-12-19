@@ -11,7 +11,6 @@ use crate::network::wire_format::{MpcTaskId, VerifyForeignTxTaskId};
 use crate::providers::EcdsaSignatureProvider;
 use crate::storage::VerifyForeignTransactionRequestStorage;
 use foreign_chain_inspector::FanOut;
-use foreign_chain_inspector::abstract_chain::inspector::AbstractInspector;
 use foreign_chain_inspector::adi::inspector::AdiInspector;
 use foreign_chain_inspector::aptos::inspector::AptosInspector;
 use foreign_chain_inspector::arbitrum::inspector::ArbitrumInspector;
@@ -45,7 +44,6 @@ use tokio::sync::watch;
 pub(crate) struct ForeignChainInspectors<Client> {
     pub bitcoin: Option<MeasuredFanOut<BitcoinInspector<Client>>>,
     pub ethereum: Option<MeasuredFanOut<EthereumInspector<Client>>>,
-    pub abstract_chain: Option<MeasuredFanOut<AbstractInspector<Client>>>,
     pub bnb: Option<MeasuredFanOut<BnbInspector<Client>>>,
     pub starknet: Option<MeasuredFanOut<StarknetInspector<Client>>>,
     pub base: Option<MeasuredFanOut<BaseInspector<Client>>>,
@@ -126,11 +124,6 @@ impl ForeignChainInspectors<HttpClient> {
                 ForeignChain::Ethereum,
                 config.ethereum.as_ref(),
                 with_http_client(EthereumInspector::new),
-            )?,
-            abstract_chain: build_fanout(
-                ForeignChain::Abstract,
-                config.abstract_chain.as_ref(),
-                with_http_client(AbstractInspector::new),
             )?,
             base: build_fanout(
                 ForeignChain::Base,
@@ -288,7 +281,6 @@ mod tests {
         ForeignChainsConfig {
             bitcoin: chain_config(Bitcoin),
             ethereum: chain_config(Ethereum),
-            abstract_chain: chain_config(Abstract),
             starknet: chain_config(Starknet),
             bnb: chain_config(Bnb),
             base: chain_config(Base),

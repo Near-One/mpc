@@ -42,29 +42,6 @@ cargo run -p foreign-chain-config-tester -- --config /path/to/config.yaml
 
 ```yaml
 foreign_chains:
-  abstract:
-    timeout_sec: 30
-    max_retries: 3
-    expected_network_fingerprint: "11124"
-    providers:
-      abstract-testnet:
-        rpc_url: "https://api.testnet.abs.xyz"
-        auth:
-          kind: none
-      alchemy:
-        rpc_url: "https://abstract-testnet.g.alchemy.com/v2/{API_KEY}"
-        auth:
-          kind: path
-          placeholder: "{API_KEY}"
-          token:
-            val: "YOUR_ALCHEMY_API_KEY"
-      quicknode:
-        rpc_url: "https://YOUR-SLUG.abstract-testnet.quiknode.pro/{api_key}"
-        auth:
-          kind: path
-          placeholder: "{api_key}"
-          token:
-            val: "YOUR_QUICKNODE_API_KEY"
   starknet:
     timeout_sec: 30
     max_retries: 3
@@ -337,29 +314,6 @@ Same steps as the testnet example; verify with the config tester before deployin
 
 ```yaml
 foreign_chains:
-  abstract:
-    timeout_sec: 30
-    max_retries: 3
-    expected_network_fingerprint: "2741"
-    providers:
-      abstract-mainnet:
-        rpc_url: "https://api.mainnet.abs.xyz"
-        auth:
-          kind: none
-      alchemy:
-        rpc_url: "https://abstract-mainnet.g.alchemy.com/v2/{API_KEY}"
-        auth:
-          kind: path
-          placeholder: "{API_KEY}"
-          token:
-            val: "YOUR_ALCHEMY_API_KEY"
-      quicknode:
-        rpc_url: "https://YOUR-SLUG.abstract-mainnet.quiknode.pro/{api_key}"
-        auth:
-          kind: path
-          placeholder: "{api_key}"
-          token:
-            val: "YOUR_QUICKNODE_API_KEY"
   starknet:
     timeout_sec: 30
     max_retries: 3

@@ -120,7 +120,6 @@ fn ethereum_only_config(rpc_url: &str) -> ForeignChainsConfig {
         }),
         solana: None,
         bitcoin: None,
-        abstract_chain: None,
         starknet: None,
         bnb: None,
         base: None,

@@ -51,8 +51,6 @@ holds no foreign chains at all.
 
 ```
 CHAIN      PROVIDER          RESULT
-abstract   abstract-testnet  ✓ ok
-abstract   alchemy           ✗ failed
 adi        -                 – skipped (not configured)
 aptos      alchemy           ✗ failed
 aptos      public            ✓ ok
@@ -65,10 +63,9 @@ starknet   publicnode        ✓ ok
 sui        public            ✓ ok
 ...
 
-7 passed, 11 failed, 8 skipped
+6 passed, 10 failed, 8 skipped
 
 Failures:
-  abstract / alchemy: request rejected: credentials invalid, or not enabled for this chain
   aptos / alchemy: request rejected: credentials invalid, or not enabled for this chain
   solana / alchemy: request rejected: credentials invalid, or not enabled for this chain
   ...

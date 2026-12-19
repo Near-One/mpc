@@ -131,7 +131,7 @@ impl<Chain> ForeignChainRequestBuilder<BuildableEvmRequest<Chain>, NotSet> {
     }
 }
 
-/// Tests for the generic EVM builder logic. Uses Abstract as the representative chain
+/// Tests for the generic EVM builder logic. Uses Ethereum as the representative chain
 /// since the builder is generic over [`Chain`] — chain-specific variant tests live in each
 /// chain module.
 #[cfg(test)]
@@ -170,7 +170,7 @@ mod test {
         let tx_id = EvmTxId::from([123; 32]);
 
         // when
-        let builder = ForeignChainRequestBuilder::new_abstract().with_tx_id(tx_id.clone());
+        let builder = ForeignChainRequestBuilder::new_ethereum().with_tx_id(tx_id.clone());
 
         // then
         assert_eq!(builder.request.tx_id, tx_id);
@@ -182,7 +182,7 @@ mod test {
         let tx_id = EvmTxId::from([123; 32]);
 
         // when
-        let builder = ForeignChainRequestBuilder::new_abstract()
+        let builder = ForeignChainRequestBuilder::new_ethereum()
             .with_tx_id(tx_id)
             .with_finality(EvmFinality::Finalized);
 
@@ -197,7 +197,7 @@ mod test {
         let expected_hash = [9; 32];
 
         // when
-        let builder = ForeignChainRequestBuilder::new_abstract()
+        let builder = ForeignChainRequestBuilder::new_ethereum()
             .with_tx_id(tx_id)
             .with_finality(EvmFinality::Finalized)
             .with_expected_block_hash(expected_hash);
@@ -216,7 +216,7 @@ mod test {
         let log = test_evm_log(3);
 
         // when
-        let builder = ForeignChainRequestBuilder::new_abstract()
+        let builder = ForeignChainRequestBuilder::new_ethereum()
             .with_tx_id(tx_id)
             .with_finality(EvmFinality::Finalized)
             .with_expected_log(3, log.clone());
@@ -235,7 +235,7 @@ mod test {
         let log_b = test_evm_log(2);
 
         // when
-        let (verifier, request_args) = ForeignChainRequestBuilder::new_abstract()
+        let (verifier, request_args) = ForeignChainRequestBuilder::new_ethereum()
             .with_tx_id(tx_id.clone())
             .with_finality(EvmFinality::Finalized)
             .with_expected_log(1, log_a.clone())
@@ -245,8 +245,8 @@ mod test {
             .unwrap();
 
         // then
-        let ForeignChainRpcRequest::Abstract(rpc_request) = &request_args.request else {
-            panic!("expected Abstract request, got {:?}", request_args.request);
+        let ForeignChainRpcRequest::Ethereum(rpc_request) = &request_args.request else {
+            panic!("expected Ethereum request, got {:?}", request_args.request);
         };
         assert_eq!(
             rpc_request.extractors.to_vec(),
@@ -274,7 +274,7 @@ mod test {
         let log = test_evm_log(5);
 
         // when
-        let (_verifier, request_args) = ForeignChainRequestBuilder::new_abstract()
+        let (_verifier, request_args) = ForeignChainRequestBuilder::new_ethereum()
             .with_tx_id(tx_id.clone())
             .with_finality(EvmFinality::Finalized)
             .with_expected_block_hash(expected_hash)
@@ -284,7 +284,7 @@ mod test {
             .unwrap();
 
         // then
-        let expected_request = ForeignChainRpcRequest::Abstract(EvmRpcRequest {
+        let expected_request = ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
             tx_id,
             finality: EvmFinality::Finalized,
             extractors: [EvmExtractor::BlockHash, EvmExtractor::Log { log_index: 5 }].into(),
@@ -318,7 +318,7 @@ mod test {
         let log = test_evm_log(5);
 
         // when
-        let (verifier, _request_args) = ForeignChainRequestBuilder::new_abstract()
+        let (verifier, _request_args) = ForeignChainRequestBuilder::new_ethereum()
             .with_tx_id(tx_id.clone())
             .with_finality(EvmFinality::Finalized)
             .with_expected_block_hash(expected_hash)
@@ -335,7 +335,7 @@ mod test {
                 )),
                 ExtractedValue::EvmExtractedValue(EvmExtractedValue::Log(log)),
             ],
-            request: ForeignChainRpcRequest::Abstract(EvmRpcRequest {
+            request: ForeignChainRpcRequest::Ethereum(EvmRpcRequest {
                 tx_id,
                 finality: EvmFinality::Finalized,
                 extractors: [EvmExtractor::BlockHash, EvmExtractor::Log { log_index: 5 }].into(),
@@ -348,7 +348,7 @@ mod test {
     #[test]
     fn verifier_request_matches_request_args() {
         // given
-        let (verifier, request_args) = ForeignChainRequestBuilder::new_abstract()
+        let (verifier, request_args) = ForeignChainRequestBuilder::new_ethereum()
             .with_tx_id(EvmTxId::from([123; 32]))
             .with_finality(EvmFinality::Safe)
             .with_domain_id(DomainId::from(1))
@@ -363,7 +363,7 @@ mod test {
     #[test]
     fn build_without_extractors_produces_empty_extractors() {
         // given / when
-        let (_verifier, request_args) = ForeignChainRequestBuilder::new_abstract()
+        let (_verifier, request_args) = ForeignChainRequestBuilder::new_ethereum()
             .with_tx_id(EvmTxId::from([42; 32]))
             .with_finality(EvmFinality::Latest)
             .with_domain_id(DomainId::from(1))
@@ -373,7 +373,7 @@ mod test {
         // then
         assert_matches!(
             &request_args.request,
-            ForeignChainRpcRequest::Abstract(rpc_request) if rpc_request.extractors.is_empty()
+            ForeignChainRpcRequest::Ethereum(rpc_request) if rpc_request.extractors.is_empty()
         );
     }
 }

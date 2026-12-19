@@ -50,6 +50,7 @@ pub(super) fn embedded_foreign_chains(
 mod tests {
     use std::collections::BTreeSet;
 
+    use near_mpc_contract_interface::types::ForeignChain;
     use rstest::rstest;
 
     use super::*;
@@ -111,6 +112,35 @@ mod tests {
         let raw_keys: BTreeSet<&str> = raw.keys().map(String::as_str).collect();
         let chains: BTreeSet<&str> = config.into_iter().map(|(c, _)| c.label()).collect();
         assert_eq!(raw_keys, chains);
+    }
+
+    #[rstest]
+    #[case::mainnet(RpcPreset::Mainnet)]
+    #[case::testnet(RpcPreset::Testnet)]
+    fn embedded_foreign_chains__should_configure_expected_chains(#[case] rpc_preset: RpcPreset) {
+        // Given
+        let config = embedded(rpc_preset);
+
+        // When
+        let chains: Vec<_> = config.into_iter().map(|(chain, _)| chain).collect();
+
+        // Then
+        assert_eq!(
+            chains,
+            vec![
+                ForeignChain::Solana,
+                ForeignChain::Starknet,
+                ForeignChain::Bnb,
+                ForeignChain::Base,
+                ForeignChain::Arbitrum,
+                ForeignChain::HyperEvm,
+                ForeignChain::Polygon,
+                ForeignChain::Aptos,
+                ForeignChain::Sui,
+                ForeignChain::Avalanche,
+                ForeignChain::Fogo,
+            ]
+        );
     }
 
     #[rstest]

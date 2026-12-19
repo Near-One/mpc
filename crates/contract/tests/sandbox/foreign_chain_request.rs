@@ -16,10 +16,6 @@ const SIGNATURE_TIMEOUT_BLOCKS: u64 = 200;
     common::ethereum_evm_request(),
     common::evm_block_hash_extracted_values()
 )]
-#[case::abstract_(
-    common::abstract_evm_request(),
-    common::evm_block_hash_extracted_values()
-)]
 #[case::bitcoin(common::bitcoin_request(), common::bitcoin_extracted_values())]
 #[case::starknet(common::starknet_request(), common::starknet_extracted_values())]
 #[case::bnb(common::bnb_evm_request(), common::evm_block_hash_extracted_values())]
@@ -309,7 +305,6 @@ async fn verify_foreign_transaction__should_succeed_when_response_matches_expect
 
 #[rstest]
 #[case::ethereum(common::ethereum_evm_request())]
-#[case::abstract_(common::abstract_evm_request())]
 #[case::bitcoin(common::bitcoin_request())]
 #[case::starknet(common::starknet_request())]
 #[case::bnb(common::bnb_evm_request())]
@@ -358,7 +353,6 @@ async fn verify_foreign_transaction__should_reject_without_policy(
 
 #[rstest]
 #[case::ethereum(common::ethereum_evm_request())]
-#[case::abstract_(common::abstract_evm_request())]
 #[case::bitcoin(common::bitcoin_request())]
 #[case::starknet(common::starknet_request())]
 #[case::bnb(common::bnb_evm_request())]

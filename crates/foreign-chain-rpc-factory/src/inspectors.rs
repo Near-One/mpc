@@ -27,7 +27,6 @@ impl BuildInspectors for InspectorFactory {
     ) -> anyhow::Result<Option<Self::Inspector>> {
         let http_client = || crate::build_http_client(provider, timeout);
         Ok(Some(match chain {
-            ForeignChain::Abstract => RpcInspector::Abstract(EvmInspector::new(http_client()?)),
             ForeignChain::Adi => RpcInspector::Adi(EvmInspector::new(http_client()?)),
             ForeignChain::Aptos => {
                 let (url, auth_header) = crate::resolve_provider_auth(provider)?;

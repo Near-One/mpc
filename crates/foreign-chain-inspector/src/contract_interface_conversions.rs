@@ -584,8 +584,6 @@ impl From<SvmExtractedValue> for dtos::ExtractedValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::abstract_chain::AbstractBlockHash;
-    use crate::abstract_chain::inspector::{AbstractExtractedValue, AbstractExtractor};
     use crate::bitcoin::BitcoinBlockHash;
     use crate::bnb::BnbBlockHash;
     use crate::bnb::inspector::{BnbExtractedValue, BnbExtractor};
@@ -652,32 +650,6 @@ mod tests {
     }
 
     #[test]
-    fn abstract_extractor_block_hash_roundtrip() {
-        let inspector = AbstractExtractor::BlockHash;
-        let contract = dtos::EvmExtractor::from(inspector.clone());
-        let back = AbstractExtractor::try_from(contract).unwrap();
-        assert_eq!(inspector, back);
-    }
-
-    #[test]
-    fn abstract_extractor_log_roundtrip() {
-        let inspector = AbstractExtractor::Log { log_index: 5 };
-        let contract = dtos::EvmExtractor::from(inspector.clone());
-        assert_matches!(contract, dtos::EvmExtractor::Log { log_index: 5 });
-        let back = AbstractExtractor::try_from(contract).unwrap();
-        assert_eq!(inspector, back);
-    }
-
-    #[test]
-    fn abstract_extracted_value_block_hash_roundtrip() {
-        let hash = AbstractBlockHash::from([0xef; 32]);
-        let inspector = AbstractExtractedValue::BlockHash(hash);
-        let contract = dtos::EvmExtractedValue::from(inspector.clone());
-        let back = AbstractExtractedValue::try_from(contract).unwrap();
-        assert_eq!(inspector, back);
-    }
-
-    #[test]
     fn log_to_evm_log_roundtrip() {
         let log = Log {
             removed: false,
@@ -695,26 +667,6 @@ mod tests {
         assert_eq!(evm_log.address.0, [0xcc; 20]);
         let back = evm_log_to_log(evm_log);
         assert_eq!(log, back);
-    }
-
-    #[test]
-    fn abstract_extracted_value_log_roundtrip() {
-        let log = Log {
-            removed: false,
-            log_index: ethereum_types::U64::from(0),
-            transaction_index: ethereum_types::U64::from(0),
-            transaction_hash: ethereum_types::H256([0xaa; 32]),
-            block_hash: ethereum_types::H256([0xbb; 32]),
-            block_number: ethereum_types::U64::from(42),
-            address: ethereum_types::H160([0xcc; 20]),
-            data: String::new(),
-            topics: vec![],
-        };
-        let inspector = AbstractExtractedValue::Log(log);
-        let contract = dtos::EvmExtractedValue::from(inspector.clone());
-        assert_matches!(contract, dtos::EvmExtractedValue::Log(_));
-        let back = AbstractExtractedValue::try_from(contract).unwrap();
-        assert_eq!(inspector, back);
     }
 
     #[test]

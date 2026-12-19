@@ -419,12 +419,6 @@ machine ready to produce signatures.
 These use domain 3 (Secp256k1 with purpose `ForeignTx`). The `verify_foreign_transaction()` method
 only accepts domains with purpose `ForeignTx`.
 
-#### Abstract
-
-```shell
-near contract call-function as-transaction mpc-contract.test.near verify_foreign_transaction file-args docs/development/localnet/args/verify_foreign_tx_abstract.json prepaid-gas '300.0 Tgas' attached-deposit '100 yoctoNEAR' sign-as frodo.test.near network-config mpc-localnet sign-with-keychain send
-```
-
 #### Aptos
 
 ```shell

@@ -1,5 +1,9 @@
 # Testnet RPC provider whitelist
 
+# Abstract has shut down. The entry stays only to mirror on-chain state:
+# `vote_update_foreign_chain_providers` can replace a chain's entry but not remove it.
+# Do not include it in a new whitelist vote.
+# TODO(#5680): Remove this entry when the contract drops Abstract from the whitelist.
 [chains.Abstract]
 quorum = 2
 

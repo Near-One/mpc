@@ -50,7 +50,6 @@ struct ForeignTxTestEnv {
 
 struct MockServerUrls {
     bitcoin: String,
-    abstract_chain: String,
     bnb: String,
     starknet: String,
     base: String,
@@ -97,7 +96,6 @@ fn build_foreign_chains_config(urls: &MockServerUrls) -> ForeignChainsConfig {
                 },
             },
         )),
-        abstract_chain: Some(mock_chain(&urls.abstract_chain, Default::default())),
         bnb: Some(mock_chain(
             &urls.bnb,
             AuthConfig::Query {
@@ -133,7 +131,6 @@ fn build_foreign_chains_config(urls: &MockServerUrls) -> ForeignChainsConfig {
 
 async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
     let bitcoin_server = MockServer::start();
-    let abstract_server = MockServer::start();
     let bnb_server = MockServer::start();
     let starknet_server = MockServer::start();
     let base_server = MockServer::start();
@@ -164,7 +161,6 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
             value: QUERY_AUTH_TOKEN.to_string(),
         },
     );
-    foreign_chain_mock::setup_evm_mock(&abstract_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_starknet_mock(&starknet_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_evm_mock(&arbitrum_server, MockAuthExpectation::None);
     foreign_chain_mock::setup_evm_mock(&hyper_evm_server, MockAuthExpectation::None);
@@ -191,7 +187,6 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
         // The configured URL carries the literal placeholder; the node must
         // substitute the API key into it before any request can match the mock.
         bitcoin: bitcoin_server.url(format!("/{PATH_AUTH_PLACEHOLDER}")),
-        abstract_chain: abstract_server.url("/"),
         bnb: bnb_server.url("/"),
         starknet: starknet_server.url("/"),
         base: base_server.url("/"),
@@ -213,7 +208,6 @@ async fn must_setup_foreign_tx_cluster() -> ForeignTxTestEnv {
     let base_mock = MockServerExt::new(base_server, base_mock_id);
     let bnb_mock = MockServerExt::new(bnb_server, bnb_mock_id);
     let mock_servers = vec![
-        abstract_server,
         starknet_server,
         arbitrum_server,
         hyper_evm_server,
@@ -389,25 +383,6 @@ fn verify_hash_bound_response(
         "response payload hash must equal the SDK-computed expectation"
     );
     Ok(())
-}
-
-async fn verify_abstract(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
-    let request = VerifyForeignTransactionRequestArgs {
-        request: ForeignChainRpcRequest::Abstract(EvmRpcRequest {
-            tx_id: EvmTxId([0xbb; 32]),
-            extractors: [EvmExtractor::BlockHash, EvmExtractor::Log { log_index: 0 }].into(),
-            finality: EvmFinality::Finalized,
-        }),
-        domain_id: env.foreign_tx_domain_id,
-        payload_version: ForeignTxPayloadVersion::V1,
-        expected_payload_hash: None,
-    };
-    let outcome = env
-        .cluster
-        .send_verify_foreign_transaction(&request)
-        .await
-        .context("verify_foreign_transaction (Abstract) failed")?;
-    verify_foreign_tx_response(&outcome)
 }
 
 async fn verify_bnb(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
@@ -637,7 +612,7 @@ async fn verify_polygon(env: &ForeignTxTestEnv) -> anyhow::Result<()> {
 #[tokio::test]
 #[expect(non_snake_case)]
 async fn verify_foreign_transaction__should_sign_all_supported_chains() {
-    // Given — 2-node cluster with Bitcoin, Abstract, BNB, Base, Starknet,
+    // Given — 2-node cluster with Bitcoin, BNB, Base, Starknet,
     // Arbitrum, HyperEVM, Avalanche, ADI, Ethereum, Polygon, and Solana configured
     let env = must_setup_foreign_tx_cluster().await;
 
@@ -649,9 +624,6 @@ async fn verify_foreign_transaction__should_sign_all_supported_chains() {
     verify_bitcoin_bound_to_expected_payload_hash(&env)
         .await
         .expect("hash-bound bitcoin verification failed");
-    verify_abstract(&env)
-        .await
-        .expect("abstract verification failed");
     verify_bnb(&env).await.expect("bnb verification failed");
     assert_authenticated_provider_was_queried(&env.bnb_mock, "bnb (query auth)");
     verify_base(&env).await.expect("base verification failed");

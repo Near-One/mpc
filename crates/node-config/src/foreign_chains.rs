@@ -38,9 +38,6 @@ pub struct ForeignChainsConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ethereum: Option<ForeignChainConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "abstract")]
-    pub abstract_chain: Option<ForeignChainConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starknet: Option<ForeignChainConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bnb: Option<ForeignChainConfig>,
@@ -144,7 +141,6 @@ impl ForeignChainsConfig {
             (dtos::ForeignChain::Solana, self.solana.as_ref()),
             (dtos::ForeignChain::Bitcoin, self.bitcoin.as_ref()),
             (dtos::ForeignChain::Ethereum, self.ethereum.as_ref()),
-            (dtos::ForeignChain::Abstract, self.abstract_chain.as_ref()),
             (dtos::ForeignChain::Starknet, self.starknet.as_ref()),
             (dtos::ForeignChain::Bnb, self.bnb.as_ref()),
             (dtos::ForeignChain::Base, self.base.as_ref()),
@@ -169,7 +165,6 @@ impl ForeignChainsConfig {
             dtos::ForeignChain::Solana => Some(&mut self.solana),
             dtos::ForeignChain::Bitcoin => Some(&mut self.bitcoin),
             dtos::ForeignChain::Ethereum => Some(&mut self.ethereum),
-            dtos::ForeignChain::Abstract => Some(&mut self.abstract_chain),
             dtos::ForeignChain::Starknet => Some(&mut self.starknet),
             dtos::ForeignChain::Bnb => Some(&mut self.bnb),
             dtos::ForeignChain::Base => Some(&mut self.base),
@@ -864,7 +859,6 @@ quicknode = { env = "QUICKNODE_API_KEY", slug = "my-endpoint" }
             solana: Some(section()),
             bitcoin: Some(section()),
             ethereum: Some(section()),
-            abstract_chain: Some(section()),
             starknet: Some(section()),
             bnb: Some(section()),
             base: Some(section()),

@@ -15,7 +15,6 @@ use thiserror::Error;
 
 pub use jsonrpsee::http_client;
 
-pub mod abstract_chain;
 pub mod adi;
 pub mod aptos;
 pub mod arbitrum;

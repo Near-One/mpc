@@ -1,7 +1,7 @@
 //! Prints the `vote_update_foreign_chain_providers` argument for a whitelist proposal.
 //!
 //! Run:
-//!   cargo run -p proposal-generator -- crates/proposal-generator/proposals/testnet-rpc-whitelist.toml
+//!   cargo run -p proposal-generator -- crates/proposal-generator/proposals/testnet-rpc-whitelist-2026-10-08-solana-public.toml
 
 use anyhow::Context as _;
 use clap::Parser;

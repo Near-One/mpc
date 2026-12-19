@@ -742,14 +742,6 @@ pub fn ethereum_evm_request() -> ForeignChainRpcRequest {
     })
 }
 
-pub fn abstract_evm_request() -> ForeignChainRpcRequest {
-    ForeignChainRpcRequest::Abstract(EvmRpcRequest {
-        tx_id: EvmTxId([0xbb; 32]),
-        extractors: [EvmExtractor::BlockHash].into(),
-        finality: EvmFinality::Finalized,
-    })
-}
-
 pub fn bitcoin_request() -> ForeignChainRpcRequest {
     ForeignChainRpcRequest::Bitcoin(BitcoinRpcRequest {
         tx_id: BitcoinTxId([0xdd; 32]),

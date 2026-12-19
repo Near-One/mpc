@@ -134,8 +134,6 @@ struct ForeignChainsProviderCounts {
     bitcoin: usize,
     #[serde(skip_serializing_if = "is_zero")]
     ethereum: usize,
-    #[serde(rename = "abstract", skip_serializing_if = "is_zero")]
-    abstract_chain: usize,
     #[serde(skip_serializing_if = "is_zero")]
     starknet: usize,
     #[serde(skip_serializing_if = "is_zero")]
@@ -166,7 +164,6 @@ impl From<ForeignChainsConfig> for ForeignChainsProviderCounts {
             solana: config.solana.map_or(0, |c| c.providers.len()),
             bitcoin: config.bitcoin.map_or(0, |c| c.providers.len()),
             ethereum: config.ethereum.map_or(0, |c| c.providers.len()),
-            abstract_chain: config.abstract_chain.map_or(0, |c| c.providers.len()),
             starknet: config.starknet.map_or(0, |c| c.providers.len()),
             bnb: config.bnb.map_or(0, |c| c.providers.len()),
             base: config.base.map_or(0, |c| c.providers.len()),
@@ -372,7 +369,6 @@ mod tests {
     const SOLANA_RPC_URL: &str = "https://solana-mainnet.g.alchemy.com/v2/";
     const BITCOIN_RPC_URL: &str = "https://rpc.ankr.com/btc/{api_key}";
     const ETHEREUM_RPC_URL: &str = "https://eth-mainnet.g.alchemy.com/v2/";
-    const ABSTRACT_RPC_URL: &str = "https://api.testnet.abs.xyz";
     const BNB_RPC_URL: &str = "https://bsc-rpc.publicnode.com";
     const BASE_RPC_URL: &str = "https://base.publicnode.com";
     const STARKNET_RPC_URL: &str = "https://starknet-mainnet.blastapi.io/";
@@ -469,11 +465,6 @@ mod tests {
                         },
                     },
                 )),
-                abstract_chain: Some(test_chain(
-                    PROVIDER_PUBLIC,
-                    ABSTRACT_RPC_URL,
-                    AuthConfig::None,
-                )),
                 bnb: Some(test_chain(PROVIDER_PUBLIC, BNB_RPC_URL, AuthConfig::None)),
                 base: Some(test_chain(PROVIDER_PUBLIC, BASE_RPC_URL, AuthConfig::None)),
                 starknet: Some(test_chain(
@@ -554,7 +545,6 @@ mod tests {
             "solana",
             "bitcoin",
             "ethereum",
-            "abstract",
             "starknet",
             "bnb",
             "base",
@@ -584,7 +574,6 @@ mod tests {
             SOLANA_RPC_URL,
             BITCOIN_RPC_URL,
             ETHEREUM_RPC_URL,
-            ABSTRACT_RPC_URL,
             BNB_RPC_URL,
             BASE_RPC_URL,
             STARKNET_RPC_URL,

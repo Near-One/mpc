@@ -1,8 +1,8 @@
 use super::*;
 use foreign_chain_inspector::mock::{MockInspector, MockReply};
 use foreign_chain_inspector::{
-    abstract_chain, adi, aptos, arbitrum, avalanche, base, bitcoin, bnb, ethereum, hyperevm,
-    polygon, starknet, sui, svm,
+    adi, aptos, arbitrum, avalanche, base, bitcoin, bnb, ethereum, hyperevm, polygon, starknet,
+    sui, svm,
 };
 use foreign_chain_rpc_interfaces::sui::Status;
 use foreign_chain_rpc_interfaces::sui::proto::ledger_service_server::{
@@ -99,11 +99,7 @@ impl EvmMainnet {
 }
 
 /// Every EVM chain the probe covers, with its mainnet chain id.
-pub(crate) const EVM_MAINNETS: [EvmMainnet; 9] = [
-    EvmMainnet {
-        chain: ForeignChain::Abstract,
-        chain_id: abstract_chain::MAINNET_CHAIN_ID,
-    },
+pub(crate) const EVM_MAINNETS: [EvmMainnet; 8] = [
     EvmMainnet {
         chain: ForeignChain::Adi,
         chain_id: adi::MAINNET_CHAIN_ID,
@@ -180,7 +176,6 @@ pub(crate) fn put_chain(
     config: ForeignChainConfig,
 ) {
     let slot = match chain {
-        ForeignChain::Abstract => &mut chains.abstract_chain,
         ForeignChain::Adi => &mut chains.adi,
         ForeignChain::Arbitrum => &mut chains.arbitrum,
         ForeignChain::Avalanche => &mut chains.avalanche,

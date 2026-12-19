@@ -33,9 +33,6 @@ pub struct RedactedForeignChainsConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ethereum: Option<RedactedForeignChainConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "abstract")]
-    pub abstract_chain: Option<RedactedForeignChainConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starknet: Option<RedactedForeignChainConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bnb: Option<RedactedForeignChainConfig>,

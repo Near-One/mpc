@@ -70,16 +70,6 @@ expression: schema
       "description": "Foreign chain configuration published by an MPC node at startup.\n\nBuilt field-by-field from the node's `ForeignChainsConfig` as an allowlist: a field added upstream is not published until it is added here. Secrets never leave the node.",
       "type": "object",
       "properties": {
-        "abstract": {
-          "anyOf": [
-            {
-              "$ref": "#/definitions/RedactedForeignChainConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "adi": {
           "anyOf": [
             {

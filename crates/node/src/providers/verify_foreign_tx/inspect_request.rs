@@ -30,15 +30,6 @@ pub(crate) async fn inspect_request(
         dtos::ForeignChainRpcRequest::Bitcoin(request) => {
             extract_values(inspectors.bitcoin.as_ref(), "bitcoin", quorum, request).await
         }
-        dtos::ForeignChainRpcRequest::Abstract(request) => {
-            extract_values(
-                inspectors.abstract_chain.as_ref(),
-                "abstract",
-                quorum,
-                request,
-            )
-            .await
-        }
         dtos::ForeignChainRpcRequest::Bnb(request) => {
             extract_values(inspectors.bnb.as_ref(), "BNB", quorum, request).await
         }
@@ -172,11 +163,6 @@ mod tests {
 
     #[rstest]
     #[case::ethereum(Request::Ethereum(evm()), |c: &mut Config| c.ethereum = None, "Ethereum")]
-    #[case::abstract_chain(
-        Request::Abstract(evm()),
-        |c: &mut Config| c.abstract_chain = None,
-        "abstract"
-    )]
     #[case::bnb(Request::Bnb(evm()), |c: &mut Config| c.bnb = None, "BNB")]
     #[case::base(Request::Base(evm()), |c: &mut Config| c.base = None, "Base")]
     #[case::arbitrum(Request::Arbitrum(evm()), |c: &mut Config| c.arbitrum = None, "Arbitrum")]

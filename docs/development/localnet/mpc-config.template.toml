@@ -61,17 +61,6 @@ rpc_url = "https://bitcoin-rpc.publicnode.com"
 [node.foreign_chains.bitcoin.providers.public.auth]
 kind = "none"
 
-[node.foreign_chains.abstract]
-timeout_sec = 30
-max_retries = 3
-expected_network_fingerprint = "2741"  # Abstract mainnet; testnet: "11124"
-
-[node.foreign_chains.abstract.providers.public]
-rpc_url = "https://api.mainnet.abs.xyz"
-
-[node.foreign_chains.abstract.providers.public.auth]
-kind = "none"
-
 [node.foreign_chains.starknet]
 timeout_sec = 30
 max_retries = 3

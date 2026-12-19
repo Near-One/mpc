@@ -993,28 +993,6 @@ Replace the `YOUR_*` placeholders with your actual keys and `YOUR-SLUG` with you
 **Testnet:**
 
 ```toml
-[mpc_node_config.node.foreign_chains.abstract]
-timeout_sec = 30
-max_retries = 3
-expected_network_fingerprint = "11124"
-
-[mpc_node_config.node.foreign_chains.abstract.providers.abstract-testnet]
-rpc_url = "https://api.testnet.abs.xyz"
-
-[mpc_node_config.node.foreign_chains.abstract.providers.alchemy]
-rpc_url = "https://abstract-testnet.g.alchemy.com/v2/{API_KEY}"
-[mpc_node_config.node.foreign_chains.abstract.providers.alchemy.auth]
-kind = "path"
-placeholder = "{API_KEY}"
-token = { val = "YOUR_ALCHEMY_API_KEY" }
-
-[mpc_node_config.node.foreign_chains.abstract.providers.quicknode]
-rpc_url = "https://YOUR-SLUG.abstract-testnet.quiknode.pro/{api_key}"
-[mpc_node_config.node.foreign_chains.abstract.providers.quicknode.auth]
-kind = "path"
-placeholder = "{api_key}"
-token = { val = "YOUR_QUICKNODE_API_KEY" }
-
 [mpc_node_config.node.foreign_chains.starknet]
 timeout_sec = 30
 max_retries = 3
@@ -1287,28 +1265,6 @@ rpc_url = "https://testnet.fogo.io"
 **Mainnet:**
 
 ```toml
-[mpc_node_config.node.foreign_chains.abstract]
-timeout_sec = 30
-max_retries = 3
-expected_network_fingerprint = "2741"
-
-[mpc_node_config.node.foreign_chains.abstract.providers.abstract-mainnet]
-rpc_url = "https://api.mainnet.abs.xyz"
-
-[mpc_node_config.node.foreign_chains.abstract.providers.alchemy]
-rpc_url = "https://abstract-mainnet.g.alchemy.com/v2/{API_KEY}"
-[mpc_node_config.node.foreign_chains.abstract.providers.alchemy.auth]
-kind = "path"
-placeholder = "{API_KEY}"
-token = { val = "YOUR_ALCHEMY_API_KEY" }
-
-[mpc_node_config.node.foreign_chains.abstract.providers.quicknode]
-rpc_url = "https://YOUR-SLUG.abstract-mainnet.quiknode.pro/{api_key}"
-[mpc_node_config.node.foreign_chains.abstract.providers.quicknode.auth]
-kind = "path"
-placeholder = "{api_key}"
-token = { val = "YOUR_QUICKNODE_API_KEY" }
-
 [mpc_node_config.node.foreign_chains.starknet]
 timeout_sec = 30
 max_retries = 3
@@ -1606,7 +1562,6 @@ numeric. A chain configured without it has all of its providers reported unhealt
 | hyper_evm | EIP-155 chain id, decimal | `"999"` | `"998"` |
 | avalanche | EIP-155 chain id, decimal | `"43114"` | `"43113"` (Fuji) |
 | adi | EIP-155 chain id, decimal | `"36900"` | `"99999"` (AB testnet) |
-| abstract | EIP-155 chain id, decimal | `"2741"` | `"11124"` |
 | starknet | chain id felt, lowercase `0x` hex | `"0x534e5f4d41494e"` | `"0x534e5f5345504f4c4941"` (Sepolia) |
 | aptos | ledger chain id, decimal | `"1"` | `"2"` |
 | sui | genesis checkpoint digest, base58 | `"4btiuiMPvEENsttpZC7CZ53DruC3MAgfznDbASZ7DR6S"` | `"69WiPg3DAQiwdxfncX6wYQ2siKwAe6L9BZthQea3JNMD"` |
