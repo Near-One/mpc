@@ -167,7 +167,7 @@ hyper = { version = "1.10.1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1.20", features = ["tokio"] }
 inferno = { version = "0.12", default-features = false }
 insta = { version = "1.46.3", features = ["json", "redactions"] }
-itertools = "0.15.0"
+itertools = "0.16.0"
 # Must stay on the `tikv-jemalloc-sys` version that nearcore's rocksdb pulls in
 # (`links = "jemalloc"` permits one per graph); bump alongside the nearcore pin.
 jemalloc_pprof = "0.8.2"
