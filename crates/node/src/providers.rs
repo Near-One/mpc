@@ -47,7 +47,8 @@ impl<C: Ciphersuite> DomainKeyshare<C> {
 pub trait SignatureProvider {
     type PublicKey;
     type SecretShare: Zeroize;
-    type KeygenOutput;
+    /// The key together with the hash of the DKG transcript that produced it.
+    type DkgOutput;
 
     type Signature;
 
@@ -75,7 +76,7 @@ pub trait SignatureProvider {
     async fn run_key_generation_client(
         reconstruction_threshold: ReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput>;
+    ) -> anyhow::Result<Self::DkgOutput>;
 
     /// Executes the key resharing protocol. This can only succeed if all new participants are online.
     /// Both leaders and followers call this function.
@@ -87,7 +88,7 @@ pub trait SignatureProvider {
         public_key: Self::PublicKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput>;
+    ) -> anyhow::Result<Self::DkgOutput>;
 
     /// Expected to be called in a common loop that handles received channels and redirects them
     /// to the respective [`SignatureProvider`].

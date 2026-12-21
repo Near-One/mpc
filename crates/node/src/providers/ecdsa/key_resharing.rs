@@ -3,9 +3,10 @@ use crate::network::NetworkTaskChannel;
 use crate::network::computation::MpcLeaderCentricComputation;
 use crate::primitives::ParticipantId;
 use crate::protocol::NamedProtocol;
-use crate::providers::ecdsa::{EcdsaSignatureProvider, KeygenOutput};
+use crate::providers::ecdsa::EcdsaSignatureProvider;
 use rand::rand_core::UnwrapErr;
 use rand::rngs::SysRng;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold;
 use threshold_signatures::frost_secp256k1::keys::SigningShare;
 use threshold_signatures::frost_secp256k1::{Secp256K1Sha256, VerifyingKey};
@@ -20,7 +21,7 @@ impl EcdsaSignatureProvider {
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<KeygenOutput> {
+    ) -> anyhow::Result<DkgOutput<Secp256K1Sha256>> {
         let new_keyshare = KeyResharingComputation {
             reconstruction_threshold: new_reconstruction_threshold,
             old_participants: old_participants.participants.iter().map(|p| p.id).collect(),
@@ -33,7 +34,7 @@ impl EcdsaSignatureProvider {
         tracing::info!("Key resharing completed");
 
         anyhow::ensure!(
-            new_keyshare.public_key == public_key,
+            new_keyshare.keygen_output.public_key == public_key,
             "Public key should not change after key resharing"
         );
 
@@ -62,8 +63,11 @@ impl NamedProtocol for KeyResharingComputation {
 }
 
 #[async_trait::async_trait]
-impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
-    async fn compute(self, channel: &mut NetworkTaskChannel) -> anyhow::Result<KeygenOutput> {
+impl MpcLeaderCentricComputation<DkgOutput<Secp256K1Sha256>> for KeyResharingComputation {
+    async fn compute(
+        self,
+        channel: &mut NetworkTaskChannel,
+    ) -> anyhow::Result<DkgOutput<Secp256K1Sha256>> {
         let me = channel.my_participant_id();
         let new_participants = channel
             .participants()
@@ -88,7 +92,7 @@ impl MpcLeaderCentricComputation<KeygenOutput> for KeyResharingComputation {
             me.into(),
             UnwrapErr(SysRng),
         )?;
-        Ok(Self::run(channel, protocol).await?.keygen_output)
+        Self::run(channel, protocol).await
     }
     fn leader_waits_for_success(&self) -> bool {
         false
@@ -172,7 +176,7 @@ mod tests {
                     .perform_leader_centric_computation(channel, std::time::Duration::from_mins(1))
                     .await?;
 
-                    anyhow::Ok(key)
+                    anyhow::Ok(key.keygen_output)
                 }
             };
 

@@ -25,6 +25,7 @@ use mpc_primitives::ReconstructionThreshold;
 use mpc_primitives::domain::DomainId;
 use near_time::Clock;
 use std::sync::Arc;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
 use threshold_signatures::ecdsa::{KeygenOutput, Secp256K1Sha256, Signature};
 use threshold_signatures::frost_secp256k1::VerifyingKey;
@@ -134,7 +135,7 @@ impl EcdsaSignatureProvider {
 impl SignatureProvider for EcdsaSignatureProvider {
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
-    type KeygenOutput = KeygenOutput;
+    type DkgOutput = DkgOutput<Secp256K1Sha256>;
     type Signature = Signature;
     type TaskId = EcdsaTaskId;
     type RequestId = SignatureId;
@@ -152,7 +153,7 @@ impl SignatureProvider for EcdsaSignatureProvider {
     async fn run_key_generation_client(
         reconstruction_threshold: TSReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         EcdsaSignatureProvider::run_key_generation_client_internal(
             reconstruction_threshold,
             channel,
@@ -167,7 +168,7 @@ impl SignatureProvider for EcdsaSignatureProvider {
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         EcdsaSignatureProvider::run_key_resharing_client_internal(
             new_reconstruction_threshold,
             old_reconstruction_threshold,

@@ -20,8 +20,9 @@ use mpc_primitives::domain::DomainId;
 use near_mpc_contract_interface::types::Ed25519PublicKey;
 use std::collections::HashMap;
 use std::sync::Arc;
+use threshold_signatures::DkgOutput;
 use threshold_signatures::ReconstructionThreshold as TSReconstructionThreshold;
-use threshold_signatures::frost::eddsa::{Ed25519Sha512, KeygenOutput};
+use threshold_signatures::frost::eddsa::Ed25519Sha512;
 use threshold_signatures::frost_ed25519::keys::SigningShare;
 use threshold_signatures::frost_ed25519::{Signature, VerifyingKey};
 use zeroize::Zeroizing;
@@ -65,7 +66,7 @@ impl EddsaSignatureProvider {
 impl SignatureProvider for EddsaSignatureProvider {
     type PublicKey = VerifyingKey;
     type SecretShare = SigningShare;
-    type KeygenOutput = KeygenOutput;
+    type DkgOutput = DkgOutput<Ed25519Sha512>;
     type Signature = Signature;
     type TaskId = EddsaTaskId;
     type RequestId = SignatureId;
@@ -83,7 +84,7 @@ impl SignatureProvider for EddsaSignatureProvider {
     async fn run_key_generation_client(
         reconstruction_threshold: TSReconstructionThreshold,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         Self::run_key_generation_client_internal(reconstruction_threshold, channel).await
     }
 
@@ -94,7 +95,7 @@ impl SignatureProvider for EddsaSignatureProvider {
         public_key: VerifyingKey,
         old_participants: &ParticipantsConfig,
         channel: NetworkTaskChannel,
-    ) -> anyhow::Result<Self::KeygenOutput> {
+    ) -> anyhow::Result<Self::DkgOutput> {
         Self::run_key_resharing_client_internal(
             new_reconstruction_threshold,
             old_reconstruction_threshold,

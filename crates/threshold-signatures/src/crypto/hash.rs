@@ -22,6 +22,12 @@ impl AsRef<[u8]> for HashOutput {
     }
 }
 
+impl From<HashOutput> for [u8; HASH_LEN] {
+    fn from(hash: HashOutput) -> Self {
+        hash.0
+    }
+}
+
 impl ConstantTimeEq for HashOutput {
     fn ct_eq(&self, other: &Self) -> Choice {
         self.0.ct_eq(&other.0)

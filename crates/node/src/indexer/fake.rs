@@ -27,6 +27,7 @@ use mpc_contract::state::{
     key_event::tests::Environment, resharing::ResharingContractState,
     running::RunningContractState,
 };
+use mpc_primitives::hash::DkgTranscriptHash;
 use near_account_id::AccountId;
 use near_mpc_contract_interface::call_args as contract_args;
 use near_mpc_contract_interface::types as dtos;
@@ -269,13 +270,19 @@ impl FakeMpcContractState {
         });
     }
 
-    pub fn vote_pk(&mut self, account_id: AccountId, key_id: KeyEventId, dto_pk: dtos::PublicKey) {
+    pub fn vote_pk(
+        &mut self,
+        account_id: AccountId,
+        key_id: KeyEventId,
+        dto_pk: dtos::PublicKey,
+        transcript_hash: Option<DkgTranscriptHash>,
+    ) {
         let contract_extended_pk = dto_pk.try_into().unwrap();
 
         match &mut self.state {
             ProtocolContractState::Initializing(state) => {
                 self.env.set_signer(&account_id);
-                let result = match state.vote_pk(key_id, contract_extended_pk, None) {
+                let result = match state.vote_pk(key_id, contract_extended_pk, transcript_hash) {
                     Ok(result) => result,
                     Err(e) => {
                         tracing::info!("vote_pk transaction failed: {}", e);
@@ -357,11 +364,16 @@ impl FakeMpcContractState {
         }
     }
 
-    pub fn vote_reshared(&mut self, account_id: AccountId, key_id: KeyEventId) {
+    pub fn vote_reshared(
+        &mut self,
+        account_id: AccountId,
+        key_id: KeyEventId,
+        transcript_hash: Option<DkgTranscriptHash>,
+    ) {
         match &mut self.state {
             ProtocolContractState::Resharing(state) => {
                 self.env.set_signer(&account_id);
-                let result = match state.vote_reshared(key_id, None) {
+                let result = match state.vote_reshared(key_id, transcript_hash) {
                     Ok(result) => result,
                     Err(e) => {
                         tracing::info!("vote_reshared transaction failed: {}", e);
@@ -704,6 +716,7 @@ impl FakeIndexerCore {
                             account_id,
                             Into::into(vote_pk.key_event_id),
                             vote_pk.public_key,
+                            vote_pk.transcript_hash,
                         );
                     }
                     ChainSendTransactionRequest::Respond(respond) => {
@@ -756,7 +769,11 @@ impl FakeIndexerCore {
                     }
                     ChainSendTransactionRequest::VoteReshared(reshared) => {
                         let mut contract = contract.lock().await;
-                        contract.vote_reshared(account_id, Into::into(reshared.key_event_id));
+                        contract.vote_reshared(
+                            account_id,
+                            Into::into(reshared.key_event_id),
+                            reshared.transcript_hash,
+                        );
                     }
                     ChainSendTransactionRequest::RegisterForeignChainsConfig(args) => {
                         let mut contract = contract.lock().await;
