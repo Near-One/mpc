@@ -10932,16 +10932,18 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "sui-rpc"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed3e2bef1c8236610fb0f32489d689c2c8ba7087917d5f2b8b842cb2a4b73ce"
+checksum = "65e81c77d9de20ca3956bfd1b0fb59c9008009f66ae433ce1eda99aabac601ac"
 dependencies = [
  "base64 0.22.1",
  "bcs",
  "bytes",
  "futures",
+ "h2",
  "http",
  "http-body",
+ "http-body-util",
  "hyper",
  "prost",
  "prost-types",
@@ -10957,9 +10959,9 @@ dependencies = [
 
 [[package]]
 name = "sui-sdk-types"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24c4cf4b8ba51ccb8c8f77405e6b50025ccfe174e06e09b0a542ccbc3f224af5"
+checksum = "62f4e999a04f5b34d13951a93287bddd61396a1a8c149fb126ab591a05504007"
 dependencies = [
  "base64ct",
  "bcs",
