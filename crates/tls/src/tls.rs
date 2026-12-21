@@ -144,7 +144,8 @@ pub fn configure_tls(
 /// Crypto provider that prefers the hybrid post-quantum `X25519MLKEM768` key exchange and falls
 /// back to `X25519` for peers that do not support it.
 ///
-/// The groups are listed explicitly because rustls' default order depends on its Cargo features.
+/// The groups are listed explicitly so the handshake does not follow rustls' default list, whose
+/// order has changed between releases.
 fn post_quantum_provider() -> CryptoProvider {
     CryptoProvider {
         kx_groups: vec![
@@ -293,6 +294,10 @@ mod tests {
         assert_eq!(negotiated_group, expected_group);
     }
 
+    #[expect(
+        deprecated,
+        reason = "emulates a peer on a release whose p2p TLS used the ring provider"
+    )]
     fn configure_legacy_ring_tls(
         p2p_private_key: &ed25519_dalek::SigningKey,
     ) -> anyhow::Result<(rustls::ServerConfig, rustls::ClientConfig)> {

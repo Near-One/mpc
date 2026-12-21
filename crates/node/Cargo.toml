@@ -70,7 +70,7 @@ prometheus = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
 rocksdb = { workspace = true }
-rustls = { workspace = true }
+rustls = { workspace = true, features = ["aws_lc_rs"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha3 = { workspace = true }

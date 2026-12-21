@@ -3,6 +3,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 
+use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use tempfile::NamedTempFile;
 use tokio::net::{TcpListener, TcpStream};
@@ -19,15 +20,14 @@ impl HttpsProxy {
     pub async fn start(backend: SocketAddr) -> anyhow::Result<Self> {
         let rcgen::CertifiedKey { cert, key_pair } =
             rcgen::generate_simple_self_signed(vec![Ipv4Addr::LOCALHOST.to_string()])?;
-        let tls_config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()?
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![cert.der().clone()],
-            PrivatePkcs8KeyDer::from(key_pair.serialize_der()).into(),
-        )?;
+        let tls_config =
+            rustls::ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+                .with_safe_default_protocol_versions()?
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![cert.der().clone()],
+                    PrivatePkcs8KeyDer::from(key_pair.serialize_der()).into(),
+                )?;
         let acceptor = TlsAcceptor::from(Arc::new(tls_config));
         let mut certificate_file = NamedTempFile::new()?;
         certificate_file.write_all(cert.pem().as_bytes())?;

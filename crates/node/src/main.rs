@@ -1,5 +1,6 @@
 use clap::Parser;
 use mpc_node::cli;
+use rustls::crypto::aws_lc_rs;
 use tikv_jemallocator::Jemalloc;
 
 #[global_allocator]
@@ -19,7 +20,7 @@ fn main() -> anyhow::Result<()> {
     // Required because rustls is configured with default-features=false,
     // and indirect consumers like hyper-rustls (via reqwest) call
     // ClientConfig::builder() without an explicit provider.
-    rustls::crypto::ring::default_provider()
+    aws_lc_rs::default_provider()
         .install_default()
         .map_err(|_| anyhow::anyhow!("Failed to install default rustls CryptoProvider"))?;
 

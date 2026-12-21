@@ -1,3 +1,4 @@
+use rustls::crypto::aws_lc_rs;
 use tee_launcher::compose;
 use tokio::signal::unix::{self, SignalKind};
 
@@ -7,7 +8,7 @@ async fn main() {
     // (dstack SDK communicates via unix socket, not TLS), but kept as a
     // safety net: if a dependency adds a TLS code path in the future,
     // missing this call would cause a runtime panic.
-    rustls::crypto::ring::default_provider()
+    aws_lc_rs::default_provider()
         .install_default()
         .expect("Failed to install default rustls CryptoProvider");
 

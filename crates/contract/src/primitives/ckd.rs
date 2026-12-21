@@ -121,7 +121,7 @@ mod tests {
     fn g1_x_not_on_curve() -> [u8; 48] {
         let mut candidate = [0u8; 48];
         candidate[0] = 0x80; // compressed-encoding flag
-        for x in 0u8..=255 {
+        for x in 1u8..=255 {
             candidate[47] = x;
             if G1Affine::from_compressed_unchecked(&candidate)
                 .is_none()

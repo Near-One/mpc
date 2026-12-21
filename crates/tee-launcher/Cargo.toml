@@ -23,7 +23,7 @@ launcher-interface = { workspace = true }
 mpc-primitives = { workspace = true }
 near-account-id = { workspace = true }
 near-mpc-bounded-collections = { workspace = true }
-rustls = { workspace = true }
+rustls = { workspace = true, features = ["aws_lc_rs"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }

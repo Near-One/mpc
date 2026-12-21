@@ -29,7 +29,7 @@ near-sandbox = { workspace = true }
 rand = { workspace = true }
 rcgen = { workspace = true }
 reqwest = { workspace = true }
-rustls = { workspace = true }
+rustls = { workspace = true, features = ["aws_lc_rs"] }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 test-port-allocator = { workspace = true }
