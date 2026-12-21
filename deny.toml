@@ -27,35 +27,44 @@ ignore = [
   "RUSTSEC-2022-0054", # wee_alloc is unmaintained
   "RUSTSEC-2024-0436", # paste is unmaintained
   "RUSTSEC-2024-0384", # instant is unmaintained
+
   # Pulled in by serde_yaml, which nearcore's near-parameters also depends on.
   "RUSTSEC-2024-0449", # unsafe-libyaml is unmaintained
+
   # TODO(#3732): remove once quick-xml dependency is >= 0.41.0
   "RUSTSEC-2026-0194", # quadratic attribute duplicate-check
   "RUSTSEC-2026-0195", # unbounded namespace-declaration allocation
+
   # Both need wasmtime >= 46.0.3; the 45.x line nearcore pins has no
   # patched release for either. Reachable only through near-vm-runner, which never
   # shares a Store across Engines and does not depend on `wasmtime-wasi`.
   "RUSTSEC-2026-0222", # wasmtime stores can mix up type indices between engines
   "RUSTSEC-2026-0269", # wasmtime-wasi filesystem sandbox escape via trailing slashes
+
   # Fixed in wasmtime >= 48.0.3, with no patched 45.x release. Affects only the component-model
   # `Val` API; no crate in the workspace enables wasmtime's `component-model` feature.
   "RUSTSEC-2026-0316", # wasmtime `Val` record lifting allocates beyond the fuel limit
+
   # Fixed in wasmtime >= 48.0.4, with no patched 45.x release. Affects only the component-model
   # async API; no crate in the workspace enables wasmtime's `component-model` feature.
   "RUSTSEC-2026-0327", # wasmtime component async-lifted callback result count unvalidated
+
   # Fixed in wasmtime >= 48.0.6, with no patched 45.x release. The workspace builds wasmtime
   # without its `gc`, `async` and `component-model` features, and near-vm-runner's preparation
   # step rejects the GC reference types a guest needs to build the type chain in 0359.
   "RUSTSEC-2026-0359", # wasmtime stack overflow dropping a long chain of recursive types
   "RUSTSEC-2026-0362", # wasmtime may not enforce the async-entrypoint requirement
   "RUSTSEC-2026-0363", # wasmtime component-model handle tables are charged to no limit
+
   # Fixed in wasmtime >= 48.0.7, with no patched 45.x release. Affects only the Cranelift
   # aarch64 backend; release and CI builds target x86_64, where the miscompiled lowering
   # is never emitted.
   "RUSTSEC-2026-0379", # wasmtime aarch64 jumps to incorrect target on large `br_table`
+
   # Fixed in wasmtime >= 48.0.8, with no patched 45.x release. Affects only component-model
   # `borrow<T>` tracking; no crate in the workspace enables wasmtime's `component-model` feature.
   "RUSTSEC-2026-0424", # wasmtime borrowed resources between components use unchecked memory
+
   # Fixed in wasmtime >= 48.0.9, with no patched 45.x release. 0566 and 0571 are in `wasmtime-wasi`
   # and `wasmtime-wasi-http`, which are not in the tree. near-vm-runner keeps wasmtime's default
   # `Config`, which leaves the threads proposal 0567 needs disabled. Preparation always exports the
@@ -65,33 +74,47 @@ ignore = [
   "RUSTSEC-2026-0567", # wasmtime aborts on wait/notify in builds without the `threads` feature
   "RUSTSEC-2026-0569", # wasmtime `Caller::get_module_export` panics when not called from Wasm
   "RUSTSEC-2026-0571", # wasmtime-wasi-http unbounded heap usage from empty HTTP/2 body writes
+
+  # Fixed in wasmtime >= 48.0.12, with no patched 45.x release. 0691 needs an async fiber and
+  # component-model lowering, 0693 needs GC references; the workspace builds wasmtime without
+  # its `async`, `component-model` and `gc` features.
+  "RUSTSEC-2026-0691", # wasmtime nested Wasm entry on an async fiber gets a fresh stack limit
+  "RUSTSEC-2026-0693", # wasmtime GC on another thread misses Wasm stack roots
+
   ## TEMPORARY, TODO(#4957): near-global-contracts 0.3 (via near-sdk 5.30 and near-kit 0.20) needs ##
   ## proc-macro-error3 >= 3.0.2, while alloy-sol-macro 1.7.3 (via dstack-sdk) caps it at 3.0.1, so
   ## cargo falls back to alloy-sol 1.6, which uses proc-macro-error2. A build time proc macro, no
   ## vulnerability.
   "RUSTSEC-2026-0173", # proc-macro-error2 is unmaintained
   ## End of the temporary entries
+
   # Fixed in lru >= 0.18.2, which our own dependency already uses; the older copy comes from
   # nearcore, through reed-solomon-erasure
   "RUSTSEC-2026-0253", # lru cache is not panic-safe when removing an entry
+
   # TODO(#4916): remove once elliptic-curve 0.13 and its crypto-bigint 0.5.5 leave the tree.
   # No patched 0.5.x exists, and the leaks are in 0.7 code: the `borrowing_sub` branch came
   # with crypto-bigint#1029, and k256 0.13 scalars use only 0.5.5's mask-based add/sub/neg
   # mod, with their own multiplication and inversion.
   "RUSTSEC-2026-0387", # crypto-bigint constant-time leaks
+
   # Pulled in by nix 0.26's default `aio` feature, which webrtc-util 0.10 enables for nearcore's
   # near-network through stun 0.7.
   "RUSTSEC-2026-0441", # pin-utils is unmaintained
+
   # No workspace crate uses chrono directly; nearcore, dcap-qvl, object_store and `built` (for
   # `BUILT_TIME_UTC`) pull it in.
   "RUSTSEC-2026-0543", # chrono is unmaintained
+
   # The advisory assumes humantime wraps chrono, but humantime has no dependencies. Used by
   # mpc-node and nearcore's object_store.
   "RUSTSEC-2026-0542", # humantime is unmaintained
+
   # Fixed in curve25519-dalek >= 5.1.0, with no patched 4.x release. near-sdk and nearcore still
   # use 4.x. 4.x picks the AVX-512 backend only when built with a
   # nightly compiler, and the workspace builds on stable
   "RUSTSEC-2026-0620", # curve25519-dalek AVX-512 backend miscomputes scalar multiplication
+
   # Fixed in wasmtime >= 48.0.11, with no patched 45.x release. 0633, 0646 and 0648 are in the
   # component model and 0640 in the GC host API, none of which the workspace builds. near-vm-runner
   # never enables fuel (0638) and never calls into Wasm from a host function (0642). Release and CI
@@ -106,6 +129,7 @@ ignore = [
   "RUSTSEC-2026-0642", # wasmtime stale stack limit on cross-thread re-entry
   "RUSTSEC-2026-0646", # wasmtime component self-instantiation with resources panics
   "RUSTSEC-2026-0648", # wasmtime lists of zero-sized types consume no hostcall fuel
+
   # TODO(#5542): remove once nearcore pins a wasmtime release with the fix. Winch emits code through
   # Cranelift's code buffer, and upstream says code size limits don't reliably prevent the bug
   "RUSTSEC-2026-0637", # wasmtime Cranelift jump offsets overflow at the ends of their ranges
