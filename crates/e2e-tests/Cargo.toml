@@ -40,15 +40,30 @@ toml = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+axum = { workspace = true }
 blstrs = { workspace = true }
+bonsai-signer = { workspace = true }
+bonsai-signer-interface = { workspace = true }
+borsh = { workspace = true }
+chain-gateway = { workspace = true }
 group = { workspace = true }
 historic-contracts = { workspace = true }
+mpc-attestation = { workspace = true }
 mpc-primitives = { workspace = true }
+near-indexer = { workspace = true }
 near-mpc-bounded-collections = { workspace = true }
 regex = { workspace = true }
 rstest = { workspace = true }
+sapling-crypto = { workspace = true, features = ["test-dependencies"] }
+tee-verifier-interface = { workspace = true }
 threshold-signatures = { workspace = true }
+tokio-util = { workspace = true }
 tracing-subscriber = { workspace = true }
+wat = { workspace = true }
+zcash_primitives = { workspace = true }
+zcash_protocol = { workspace = true }
+zcash_script = { workspace = true }
+zcash_transparent = { workspace = true }
 
 [[test]]
 name = "e2e"

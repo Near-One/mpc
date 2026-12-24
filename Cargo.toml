@@ -7,6 +7,9 @@ members = [
     "crates/backup-cli",
     "crates/blaire",
     "crates/blaire-interface",
+    "crates/bonsai-governance-contract",
+    "crates/bonsai-signer",
+    "crates/bonsai-signer-interface",
     "crates/chain-gateway",
     "crates/chain-gateway-test-contract",
     "crates/ckd-example-cli",
@@ -60,6 +63,8 @@ repository = "https://github.com/near/mpc"
 attestation = { path = "crates/attestation" }
 attestation-types = { path = "crates/attestation-types" }
 blaire-interface = { path = "crates/blaire-interface" }
+bonsai-signer = { path = "crates/bonsai-signer" }
+bonsai-signer-interface = { path = "crates/bonsai-signer-interface" }
 chain-gateway = { path = "crates/chain-gateway" }
 chain-gateway-test-contract = { path = "crates/chain-gateway-test-contract" }
 durable-fs = { path = "crates/durable-fs" }
@@ -221,6 +226,7 @@ rustls = { version = "0.23.39", default-features = false, features = [
     "ring",
     "std",
 ] }
+sapling-crypto = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_repr = "0.1.20"
@@ -261,12 +267,19 @@ tracing-subscriber = { version = "0.3.23", features = [
 ] }
 tracing-test = "0.2.6"
 url = "2"
+wat = "1"
 wycheproof = { version = "0.7", default-features = false, features = [
     "ecdsa",
     "eddsa",
 ] }
 x509-parser = "0.18.1"
+zcash_primitives = { version = "0.32.1", features = ["transparent-inputs"] }
+zcash_protocol = "0.12.1"
+zcash_script = "0.7.1"
+zcash_transparent = { version = "0.13.1", features = ["pq-verification", "transparent-inputs"] }
 zeroize = { version = "1.8.2", features = ["zeroize_derive"] }
+# Pinned exactly: another revision derives different keys from the same secret.
+zpq-blake2-160 = "=0.4.0"
 zstd = "0.14.0"
 
 # NEAR CORE DEPENDENCIES:

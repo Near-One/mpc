@@ -1,0 +1,235 @@
+use borsh::{BorshDeserialize, BorshSerialize};
+use mpc_primitives::{
+    define_hash,
+    domain::DomainId,
+    hash::{
+        GenesisHash, KeyProviderEventDigest, LauncherDockerComposeHash, MrtdHash, NodeImageHash,
+        Rtmr0Hash, Rtmr1Hash, Rtmr2Hash,
+    },
+};
+use near_account_id::AccountId;
+use near_mpc_contract_interface::types::{
+    Bls12381G1PublicKey, CKDAppPublicKeyPV, Ed25519PublicKey,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+/// Identifies one cosigner key set. Replicas of a cosigner share its slot, and so its keys.
+pub type SlotId = u8;
+
+/// Increases by one with every request.
+pub type RequestId = u64;
+
+/// The largest number of single-key inputs that fits a standard Zcash transaction.
+pub const MAX_DIGESTS_PER_REQUEST: usize = 40;
+pub const MAX_PATH_BYTES: usize = 256;
+
+const SIGNER_BINDING_TAG: &[u8] = b"near-bonsai-signer/binding/v1";
+
+pub mod method_names {
+    pub const POLL: &str = "poll";
+    pub const REQUEST_ROOT_SECRET: &str = "request_root_secret";
+}
+
+define_hash!(
+    /// The signature digest of one Zcash transaction input.
+    SignatureDigest,
+    32
+);
+
+/// Arguments of the governance contract's `init`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema)
+)]
+pub struct InitArgs {
+    /// The DAO.
+    pub owner: AccountId,
+    /// The bridge contract, the only account that may request signatures. Part of every key.
+    pub requester: AccountId,
+    /// The account that may start signers for each slot, indexed by [`SlotId`].
+    pub slot_operators: Vec<AccountId>,
+    pub mpc_contract: AccountId,
+    pub ckd_domain_id: DomainId,
+    pub tee_verifier: AccountId,
+    /// Genesis hash of the chain the contract runs on.
+    pub genesis_hash: GenesisHash,
+    /// Time between approving an image and its first use.
+    pub image_approval_delay_seconds: u64,
+    /// Minimum time that signers have to fetch a request.
+    pub request_ttl_seconds: u64,
+}
+
+/// A signer image, together with the launcher and platform it must run on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
+pub struct ImageApproval {
+    pub image_hash: NodeImageHash,
+    pub launcher_compose_hash: LauncherDockerComposeHash,
+    pub mrtd: MrtdHash,
+    pub rtmr0: Rtmr0Hash,
+    pub rtmr1: Rtmr1Hash,
+    pub rtmr2: Rtmr2Hash,
+    pub key_provider_event_digest: KeyProviderEventDigest,
+}
+
+/// Bounds how often a key can sign. It is part of the key derivation.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    BorshSerialize,
+    BorshDeserialize,
+)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
+pub enum KeyMode {
+    Regular,
+    HighVolume,
+}
+
+impl KeyMode {
+    /// The signing budget of ZIP 274. Signing more often weakens the key.
+    pub const fn max_signatures(self) -> u64 {
+        match self {
+            Self::Regular => 1 << 21,
+            Self::HighVolume => 1 << 28,
+        }
+    }
+}
+
+/// Public keys generated inside the TEE at every start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
+pub struct SignerKeys {
+    /// The MPC network encrypts the root secret to this key.
+    pub ckd: CKDAppPublicKeyPV,
+    /// Signs everything the signer pushes.
+    pub identity: Ed25519PublicKey,
+}
+
+/// Response of the governance contract's `poll`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema)
+)]
+pub enum Poll {
+    /// The signer is not registered, its attestation expired, or its image or operator was
+    /// removed. It must drop its keys.
+    Unauthorized,
+    Paused,
+    Active {
+        root_secret: EncryptedRootSecret,
+        /// The oldest open request that the signer has not served yet.
+        next_request: Option<SignatureRequest>,
+    },
+}
+
+/// A root secret `C - a * Y`, encrypted to the signer's CKD key `a * G1`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
+pub struct EncryptedRootSecret {
+    pub big_y: Bls12381G1PublicKey,
+    pub big_c: Bls12381G1PublicKey,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
+pub struct SignatureRequest {
+    pub id: RequestId,
+    pub caller: AccountId,
+    pub path: String,
+    pub mode: KeyMode,
+    /// If empty, the signer only pushes the public key.
+    pub digests: Vec<SignatureDigest>,
+}
+
+/// Commits a signer's attestation to the contract, chain and slot it registers for.
+///
+/// Without the genesis hash, a malicious host could register a signer on the real chain, replay
+/// the encrypted root secret on a chain it controls, and forge signature requests there.
+pub fn signer_binding(
+    contract_id: &AccountId,
+    genesis_hash: GenesisHash,
+    slot: SlotId,
+    ckd_public_key: &CKDAppPublicKeyPV,
+) -> [u8; 32] {
+    let encoded = borsh::to_vec(&(contract_id, genesis_hash, slot, ckd_public_key))
+        .expect("borsh serialization to a Vec should be infallible");
+    Sha256::new()
+        .chain_update(SIGNER_BINDING_TAG)
+        .chain_update(encoded)
+        .finalize()
+        .into()
+}
+
+#[cfg(test)]
+#[expect(non_snake_case)]
+mod tests {
+    use super::*;
+    use near_mpc_contract_interface::types::Bls12381G2PublicKey;
+    use rstest::rstest;
+
+    fn ckd_key(byte: u8) -> CKDAppPublicKeyPV {
+        CKDAppPublicKeyPV {
+            pk1: Bls12381G1PublicKey([byte; 48]),
+            pk2: Bls12381G2PublicKey([byte; 96]),
+        }
+    }
+
+    #[rstest]
+    #[case::other_contract("b.near", GenesisHash::MAINNET, 0, 1)]
+    #[case::other_chain("a.near", GenesisHash::TESTNET, 0, 1)]
+    #[case::other_slot("a.near", GenesisHash::MAINNET, 1, 1)]
+    #[case::other_ckd_key("a.near", GenesisHash::MAINNET, 0, 2)]
+    fn signer_binding__should_commit_to_every_input(
+        #[case] contract_id: &str,
+        #[case] genesis_hash: GenesisHash,
+        #[case] slot: SlotId,
+        #[case] key_byte: u8,
+    ) {
+        // Given
+        let reference = signer_binding(
+            &"a.near".parse().unwrap(),
+            GenesisHash::MAINNET,
+            0,
+            &ckd_key(1),
+        );
+
+        // When
+        let binding = signer_binding(
+            &contract_id.parse().unwrap(),
+            genesis_hash,
+            slot,
+            &ckd_key(key_byte),
+        );
+
+        // Then
+        assert_ne!(binding, reference);
+    }
+}

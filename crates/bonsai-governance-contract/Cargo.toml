@@ -1,0 +1,44 @@
+[package]
+name = "bonsai-governance-contract"
+version = "0.1.0"
+license = { workspace = true }
+edition = { workspace = true }
+repository = { workspace = true }
+
+[package.metadata.cargo-shear]
+ignored = ["borsh"]
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+abi = [
+    "bonsai-signer-interface/abi",
+    "borsh/unstable__schema",
+    "mpc-attestation/abi",
+    "near-mpc-contract-interface/abi",
+    "tee-verifier-interface/borsh-schema",
+]
+# Lets `cargo clippy --all-features` build with `abi`. Must not be enabled for wasm.
+__abi-generate = ["abi", "near-sdk/__abi-generate"]
+test-utils = ["near-sdk/unit-testing"]
+
+[dependencies]
+bonsai-signer-interface = { workspace = true }
+borsh = { workspace = true }
+mpc-attestation = { workspace = true }
+mpc-primitives = { workspace = true }
+near-mpc-contract-interface = { workspace = true, features = ["near"] }
+near-sdk = { workspace = true }
+tee-verifier-interface = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+near-account-id = { workspace = true, features = ["serde", "schemars-v0_8", "abi"] }
+
+[dev-dependencies]
+bonsai-governance-contract = { path = ".", features = ["test-utils"] }
+rstest = { workspace = true }
+test-utils = { workspace = true }
+
+[lints]
+workspace = true
