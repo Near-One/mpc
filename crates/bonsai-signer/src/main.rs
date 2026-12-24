@@ -1,47 +1,55 @@
 use std::{path::PathBuf, time::Duration};
 
-use anyhow::{Context as _, bail};
+use anyhow::{Context as _, bail, ensure};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use bonsai_signer::{
+    config::StartConfig,
+    near_home,
     push::HttpPusher,
     session::{Config, PublishRegistration, Session},
 };
-use bonsai_signer_interface::{SlotId, method_names};
+use bonsai_signer_interface::method_names;
 use chain_gateway::{ChainGateway, NodeConfig, NodeHandle};
 use clap::Parser;
-use near_account_id::AccountId;
-use reqwest::Url;
-use tee_authority::tee_authority::{DstackTeeAuthorityConfig, TeeAuthority};
-use tokio::{signal, time};
+use rustls::crypto::aws_lc_rs;
+use tee_authority::tee_authority::TeeAuthority;
+use tokio::{
+    runtime::Runtime,
+    signal::{self, unix, unix::SignalKind},
+    time,
+};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
 
 const NODE_CHECK_INTERVAL: Duration = Duration::from_secs(10);
 
+/// The TEE launcher starts this binary the same way as an MPC node.
 #[derive(Parser)]
-struct Args {
-    /// Home directory of the embedded NEAR node. It must track the governance contract's shard.
-    #[arg(long, env = "NEAR_HOME")]
-    near_home: PathBuf,
-    /// Account id of the governance contract.
-    #[arg(long, env = "BONSAI_CONTRACT_ID")]
-    contract_id: AccountId,
-    #[arg(long, env = "BONSAI_SLOT")]
-    slot: SlotId,
-    /// Endpoint that receives public keys and signatures.
-    #[arg(long, env = "BONSAI_DELIVERY_URL", value_parser = parse_https_url)]
-    delivery_url: Url,
+enum Command {
+    StartWithConfigFile { config_path: PathBuf },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // Not configurable: the operator needs the registration, which is logged as info.
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(EnvFilter::new("info"))
         .init();
-    let args = Args::parse();
+    aws_lc_rs::default_provider()
+        .install_default()
+        .map_err(|_| anyhow::anyhow!("failed to install the TLS provider"))?;
 
+    let Command::StartWithConfigFile { config_path } = Command::parse();
+    let config = StartConfig::from_toml_file(&config_path)?;
+    let attester = config.tee_authority()?;
+    near_home::prepare(&config)?;
+    Runtime::new()
+        .context("failed to start the async runtime")?
+        .block_on(run(config, attester))
+}
+
+async fn run(config: StartConfig, attester: TeeAuthority) -> anyhow::Result<()> {
     let (gateway, node, _) = ChainGateway::start(
-        NodeConfig::new(args.near_home.clone()),
+        NodeConfig::new(config.home_dir.clone()),
         None,
         CancellationToken::new(),
     )
@@ -49,9 +57,9 @@ async fn main() -> anyhow::Result<()> {
     .context("failed to start the NEAR node")?;
 
     tokio::select! {
-        result = sign_requests(&gateway, args) => result,
+        result = sign_requests(&gateway, config, attester) => result,
         () = node_stopped(&node) => bail!("the NEAR node stopped"),
-        result = signal::ctrl_c() => result.context("failed to listen for the shutdown signal"),
+        result = shutdown_signal() => result.context("failed to listen for the shutdown signal"),
     }
 }
 
@@ -68,19 +76,31 @@ impl PublishRegistration for LogRegistration {
     }
 }
 
-async fn sign_requests(gateway: &ChainGateway, args: Args) -> anyhow::Result<()> {
+async fn sign_requests(
+    gateway: &ChainGateway,
+    config: StartConfig,
+    attester: TeeAuthority,
+) -> anyhow::Result<()> {
+    let contract = config.node.indexer;
     let genesis_hash = gateway
         .genesis_hash()
         .await
-        .context("failed to read the genesis hash")?;
+        .context("failed to read the genesis hash")?
+        .0
+        .into();
+    ensure!(
+        contract.genesis_hash == genesis_hash,
+        "the contract runs on the chain with genesis {}, but the NEAR node follows {genesis_hash}",
+        contract.genesis_hash
+    );
     let config = Config {
-        contract_id: args.contract_id,
-        genesis_hash: genesis_hash.0.into(),
-        slot: args.slot,
-        delivery_url: args.delivery_url,
+        contract_id: contract.governance_contract_id,
+        genesis_hash,
+        slot: config.slot,
+        delivery_url: config.delivery_url,
     };
-    let attester = TeeAuthority::from(DstackTeeAuthorityConfig::default());
     let pusher = HttpPusher::new()?;
+    gateway.ensure_head_follows_tip().await;
     loop {
         Session::new(&config, gateway, &attester, &LogRegistration, &pusher)
             .run()
@@ -94,8 +114,11 @@ async fn node_stopped(node: &NodeHandle) {
     }
 }
 
-fn parse_https_url(value: &str) -> anyhow::Result<Url> {
-    let url: Url = value.parse()?;
-    anyhow::ensure!(url.scheme() == "https", "the URL must use https");
-    Ok(url)
+/// Docker stops a container with SIGTERM.
+async fn shutdown_signal() -> std::io::Result<()> {
+    let mut terminate = unix::signal(SignalKind::terminate())?;
+    tokio::select! {
+        result = signal::ctrl_c() => result,
+        _ = terminate.recv() => Ok(()),
+    }
 }

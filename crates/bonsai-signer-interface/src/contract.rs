@@ -172,7 +172,8 @@ pub struct SignatureRequest {
 /// Commits a signer's attestation to the contract, chain and slot it registers for.
 ///
 /// Without the genesis hash, a malicious host could register a signer on the real chain, replay
-/// the encrypted root secret on a chain it controls, and forge signature requests there.
+/// the encrypted root secret on a chain it controls, and forge signature requests there. This is
+/// only safe if the chain data of the signer's NEAR node cannot come from the host.
 pub fn signer_binding(
     contract_id: &AccountId,
     genesis_hash: GenesisHash,

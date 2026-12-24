@@ -1,0 +1,21 @@
+# linux/amd64 manifest of debian:bookworm-slim, built 2026-10-20T21:32:55Z
+FROM debian:bookworm-slim@sha256:ec31d744f83f4a73447ba045aaab9409997efe5cc706eca4890c1be36cc1606a
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN \
+    --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    --mount=type=bind,source=./deployment/repro-sources-list.sh,target=/usr/local/bin/repro-sources-list.sh \
+    repro-sources-list.sh && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    : "Make /data writable by any user; a new volume mounted on it gets the same mode" && \
+    mkdir -m 1777 /data && \
+    : "Clean up for improving reproducibility" && \
+    rm -rf /var/log/* /var/cache/ldconfig/aux-cache /root/.cache
+
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+WORKDIR /app
+# The launcher starts /app/mpc-node. Using that path lets the signer run under the same launcher
+# image as the MPC nodes.
+COPY target/reproducible/bonsai-signer mpc-node
