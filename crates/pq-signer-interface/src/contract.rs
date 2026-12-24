@@ -57,8 +57,6 @@ pub struct InitArgs {
     pub genesis_hash: GenesisHash,
     /// Time between approving an image and its first use.
     pub image_approval_delay_seconds: u64,
-    /// Minimum time that signers have to fetch a request.
-    pub request_ttl_seconds: u64,
 }
 
 /// A signer image, together with the launcher and platform it must run on.
@@ -145,8 +143,6 @@ pub enum Poll {
     Paused,
     Active {
         root_secret: EncryptedRootSecret,
-        /// The oldest open request that the signer has not served yet.
-        next_request: Option<SignatureRequest>,
     },
 }
 
@@ -161,11 +157,9 @@ pub struct EncryptedRootSecret {
     pub big_c: Bls12381G1PublicKey,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
-#[cfg_attr(
-    all(feature = "abi", not(target_arch = "wasm32")),
-    derive(schemars::JsonSchema, borsh::BorshSchema)
-)]
+/// A request that the governance contract has accepted. The contract does not store it, but announces
+/// it with [`Self::to_log`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignatureRequest {
     pub id: RequestId,
     pub caller: AccountId,

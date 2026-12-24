@@ -330,7 +330,7 @@ mod tests {
     }
 
     fn poll(contract: &PqGovernance) -> Poll {
-        contract.poll(SLOT, signer_identity(), 0)
+        contract.poll(SLOT, signer_identity())
     }
 
     #[test]
@@ -445,7 +445,6 @@ mod tests {
             poll(&contract),
             Poll::Active {
                 root_secret: encrypted_root_secret(),
-                next_request: None,
             }
         );
     }

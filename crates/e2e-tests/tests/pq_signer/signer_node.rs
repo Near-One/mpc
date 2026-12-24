@@ -9,15 +9,16 @@ use chain_gateway::{ChainGateway, NodeConfig, NodeHandle};
 use e2e_tests::{E2eTestPorts as _, MpcCluster};
 use mpc_attestation::{attestation::DstackAttestation, report_data::ReportData};
 use near_account_id::AccountId;
-use near_indexer::InitConfigArgs;
+use near_indexer::{InitConfigArgs, near_primitives::types::Finality};
 use pq_signer::{
     push::HttpPusher,
+    requests::{self, RequestQueue},
     session::{Config, GenerateAttestation, PublishRegistration, Session},
 };
 use tee_verifier_interface::{
     CollateralDates, QuoteBytes, Report, VerificationResultWithCollateralDates,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
 
 /// A TEE verifier that returns the quote bytes as its verdict. The first four bytes of the
@@ -36,6 +37,7 @@ pub const QUOTE_ECHO_WAT: &str = r#"
 
 pub struct SignerNode {
     gateway: ChainGateway,
+    queue: Mutex<RequestQueue>,
     _node: NodeHandle,
 }
 
@@ -43,12 +45,17 @@ impl SignerNode {
     pub async fn start(cluster: &MpcCluster, contract_id: &AccountId) -> Self {
         let home = cluster.test_dir.path().join("pq-signer");
         init_near_home(&home, cluster, contract_id);
-        let (gateway, node, _) =
-            ChainGateway::start(NodeConfig::new(home), None, CancellationToken::new())
-                .await
-                .expect("the signer's NEAR node should start");
+        let (gateway, node, blocks) = ChainGateway::start(
+            NodeConfig::new(home).with_finality(Finality::Final),
+            Some(requests::subscription(contract_id.clone())),
+            CancellationToken::new(),
+        )
+        .await
+        .expect("the signer's NEAR node should start");
+        let blocks = blocks.expect("the NEAR node should stream blocks");
         Self {
             gateway,
+            queue: Mutex::new(RequestQueue::new(blocks.updates)),
             _node: node,
         }
     }
@@ -73,9 +80,18 @@ impl SignerNode {
         };
         let publisher = OperatorInbox(registrations);
         let pusher = HttpPusher::new().expect("the HTTP client should build");
-        Session::new(&config, &self.gateway, &FakeTee, &publisher, &pusher)
-            .run()
-            .await;
+        let mut queue = self.queue.lock().await;
+        Session::new(
+            &config,
+            &self.gateway,
+            &FakeTee,
+            &publisher,
+            &pusher,
+            &mut queue,
+        )
+        .run()
+        .await
+        .expect("the signer's NEAR node should keep running");
     }
 }
 

@@ -153,7 +153,6 @@ impl Bridge {
                     tee_verifier,
                     genesis_hash: genesis_hash.0.into(),
                     image_approval_delay_seconds: 0,
-                    request_ttl_seconds: 3600,
                 }}),
             )
             .await;

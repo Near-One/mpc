@@ -11,5 +11,6 @@ pub mod config;
 pub mod keys;
 pub mod near_home;
 pub mod push;
+pub mod requests;
 pub mod schemes;
 pub mod session;

@@ -4,6 +4,7 @@
 //! See `docs/design/pq-signer.md` for the design.
 
 mod contract;
+mod event;
 mod push;
 
 pub use contract::{

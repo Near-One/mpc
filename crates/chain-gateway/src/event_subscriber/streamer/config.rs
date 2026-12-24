@@ -20,6 +20,7 @@ pub(super) struct StreamerConfig {
 pub(super) struct BlockEvents {
     pub(super) receipt_executor_events: ReceiptExecutorEventIdsByContractIds,
     pub(super) receipt_receiver_events: ReceiptReceiverEventIdsByContractIds,
+    pub(super) executor_logs_events: BTreeMap<AccountId, Vec<BlockEventId>>,
 }
 
 #[derive(Default, Deref, DerefMut)]
@@ -42,6 +43,7 @@ impl From<BlockEventSubscriptions> for StreamerConfig {
     fn from(value: BlockEventSubscriptions) -> Self {
         let mut receipt_executor_events = ReceiptExecutorEventIdsByContractIds::default();
         let mut receipt_receiver_events = ReceiptReceiverEventIdsByContractIds::default();
+        let mut executor_logs_events = BTreeMap::<AccountId, Vec<BlockEventId>>::new();
         for (id, filter) in value.subscriptions {
             match filter {
                 BlockEventSubscription::ExecutorFunctionCallSuccessWithPromise {
@@ -68,12 +70,19 @@ impl From<BlockEventSubscriptions> for StreamerConfig {
                         .or_default()
                         .push(id);
                 }
+                BlockEventSubscription::ExecutorLogs { executor_id } => {
+                    executor_logs_events
+                        .entry(account_id_compat::to_near_internal(&executor_id))
+                        .or_default()
+                        .push(id);
+                }
             }
         }
 
         let block_events = BlockEvents {
             receipt_executor_events,
             receipt_receiver_events,
+            executor_logs_events,
         };
 
         let buffer_size = value.buffer_size;

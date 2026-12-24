@@ -61,4 +61,13 @@ pub enum BlockEventSubscription {
         receipt_receiver_id: AccountId,
         method_name: String,
     },
+
+    /// Filters for successful receipts on `executor_id` that wrote logs, whatever method they
+    /// called.
+    /// If a receipt matches this filter, then [`super::block_events::ExecutorLogsData`] will be
+    /// extracted and placed in the [`super::block_events::BlockUpdate`].
+    ///
+    /// When to use:
+    /// Use this if the contract logs what subscribers need, such as values that it computes itself.
+    ExecutorLogs { executor_id: AccountId },
 }

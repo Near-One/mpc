@@ -41,6 +41,7 @@ pub struct BlockEventId(pub u64);
 pub enum EventData {
     ExecutorFunctionCallSuccessWithPromise(ExecutorFunctionCallSuccessWithPromiseData),
     ReceiverFunctionCall(ReceiverFunctionCallData),
+    ExecutorLogs(ExecutorLogsData),
 }
 
 /// Event data for a receipt matching a [`super::subscriber::BlockEventSubscription::ExecutorFunctionCallSuccessWithPromise`]
@@ -63,4 +64,13 @@ pub struct ReceiverFunctionCallData {
     pub receipt_id: CryptoHash,
     /// whether the execution outcome was successful
     pub is_success: bool,
+}
+
+/// Event data for a receipt matching a [`super::subscriber::BlockEventSubscription::ExecutorLogs`]
+#[derive(Debug, PartialEq)]
+pub struct ExecutorLogsData {
+    /// the receipt that wrote the logs
+    pub receipt_id: CryptoHash,
+    /// all logs of the receipt, in order
+    pub logs: Vec<String>,
 }

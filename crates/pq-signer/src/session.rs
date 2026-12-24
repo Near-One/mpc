@@ -9,19 +9,19 @@ use mpc_attestation::{
 };
 use mpc_primitives::hash::GenesisHash;
 use near_account_id::AccountId;
-use near_contract_transport::{Json, ViewArgs, ViewCall, ViewContract};
+use near_contract_transport::{Json, ObservedState, ViewArgs, ViewCall, ViewContract};
 use pq_signer_interface::{
-    EncryptedRootSecret, PUSH_VERSION, Poll, RequestId, SignatureRequest, SignerPush, SlotId,
-    method_names, signer_binding,
+    EncryptedRootSecret, PUSH_VERSION, Poll, SignatureRequest, SignerPush, SlotId, method_names,
+    signer_binding,
 };
 use reqwest::Url;
 use tee_authority::tee_authority::TeeAuthority;
 use tokio::time::{self, Instant};
 
-use crate::{keys::SessionKeys, push::HttpPusher};
+use crate::{keys::SessionKeys, push::HttpPusher, requests::RequestQueue};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
-const RETRY_INTERVAL: Duration = Duration::from_secs(10);
+const REGISTRATION_POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// Leaves the operator time to submit a registration before the next one replaces it.
 const REGISTRATION_INTERVAL: Duration = Duration::from_mins(10);
 
@@ -64,8 +64,9 @@ pub struct Session<'a, Viewer, Attester, Publisher> {
     attester: &'a Attester,
     publisher: &'a Publisher,
     pusher: &'a HttpPusher,
+    /// Outlives the session, so that a new registration does not lose requests.
+    queue: &'a mut RequestQueue,
     keys: SessionKeys,
-    next_request_id: RequestId,
 }
 
 impl<'a, Viewer, Attester, Publisher> Session<'a, Viewer, Attester, Publisher>
@@ -80,6 +81,7 @@ where
         attester: &'a Attester,
         publisher: &'a Publisher,
         pusher: &'a HttpPusher,
+        queue: &'a mut RequestQueue,
     ) -> Self {
         Self {
             config,
@@ -87,71 +89,89 @@ where
             attester,
             publisher,
             pusher,
+            queue,
             keys: SessionKeys::generate(),
-            next_request_id: 0,
         }
     }
 
     /// Registers the signer, then signs requests until the contract withdraws the registration.
-    pub async fn run(mut self) {
-        self.wait_until_registered().await;
+    /// Fails only if the NEAR node has stopped.
+    pub async fn run(mut self) -> anyhow::Result<()> {
+        self.wait_until_registered().await?;
         tracing::info!("the signer is registered");
         loop {
-            let delay = match self.step().await {
-                Ok(Step::Unauthorized) => {
+            let delay = match self.step().await? {
+                Step::Unauthorized => {
                     tracing::warn!("the registration has ended");
-                    return;
+                    return Ok(());
                 }
-                Ok(Step::Idle) => POLL_INTERVAL,
-                Ok(Step::Progress) => continue,
-                Err(err) => {
-                    tracing::warn!("retrying after an error: {err:#}");
-                    RETRY_INTERVAL
-                }
+                Step::Idle => POLL_INTERVAL,
+                Step::Progress => continue,
             };
             time::sleep(delay).await;
         }
     }
 
-    async fn wait_until_registered(&self) {
+    async fn wait_until_registered(&mut self) -> anyhow::Result<()> {
         let mut next_registration = Instant::now();
         loop {
+            // Keeps the buffer of the NEAR node from filling up.
+            self.queue.receive()?;
             match self.poll().await {
-                Ok(Poll::Paused | Poll::Active { .. }) => return,
-                Ok(Poll::Unauthorized) if Instant::now() >= next_registration => {
-                    match self.publish_registration().await {
-                        Ok(()) => {
-                            tracing::info!("waiting for the operator to submit the registration");
-                            next_registration = Instant::now() + REGISTRATION_INTERVAL;
+                Ok(ObservedState { observed_at, value }) => {
+                    self.queue.remove_expired(observed_at);
+                    if value != Poll::Unauthorized {
+                        return Ok(());
+                    }
+                    if Instant::now() >= next_registration {
+                        match self.publish_registration().await {
+                            Ok(()) => {
+                                tracing::info!(
+                                    "waiting for the operator to submit the registration"
+                                );
+                                next_registration = Instant::now() + REGISTRATION_INTERVAL;
+                            }
+                            Err(err) => tracing::warn!("failed to register: {err:#}"),
                         }
-                        Err(err) => tracing::warn!("failed to register: {err:#}"),
                     }
                 }
-                Ok(Poll::Unauthorized) => {}
                 Err(err) => tracing::warn!("{err:#}"),
             }
-            time::sleep(RETRY_INTERVAL).await;
+            time::sleep(REGISTRATION_POLL_INTERVAL).await;
         }
     }
 
-    /// Polls once and serves at most one request. The contract is asked again before every
-    /// request, so that pausing it or revoking the signer takes effect quickly.
+    /// Serves at most one request. The contract is asked before every request, so that pausing it or
+    /// revoking the signer takes effect quickly.
     async fn step(&mut self) -> anyhow::Result<Step> {
-        match self.poll().await? {
+        // Before the poll, so that its answer is at least as recent as the requests.
+        self.queue.receive()?;
+        let ObservedState { observed_at, value } = match self.poll().await {
+            Ok(observed) => observed,
+            Err(err) => {
+                tracing::warn!("{err:#}");
+                return Ok(Step::Idle);
+            }
+        };
+        self.queue.remove_expired(observed_at);
+        match value {
             Poll::Unauthorized => Ok(Step::Unauthorized),
-            Poll::Paused => Ok(Step::Idle),
-            Poll::Active {
-                root_secret,
-                next_request,
-            } => {
-                let Some(request) = next_request else {
+            Poll::Paused => {
+                self.queue.clear();
+                Ok(Step::Idle)
+            }
+            Poll::Active { root_secret } => {
+                let Some(queued) = self.queue.take_next() else {
                     return Ok(Step::Idle);
                 };
-                self.serve(&root_secret, &request).await?;
-                self.next_request_id = request
-                    .id
-                    .checked_add(1)
-                    .context("the request id should fit in a u64")?;
+                let request = queued.request();
+                match self.serve(&root_secret, request).await {
+                    Ok(()) => tracing::info!(request_id = request.id, "delivered a request"),
+                    Err(err) => {
+                        tracing::warn!(request_id = request.id, "will retry a request: {err:#}");
+                        self.queue.retry(queued);
+                    }
+                }
                 Ok(Step::Progress)
             }
         }
@@ -174,9 +194,7 @@ where
         };
         self.pusher
             .push(&self.config.delivery_url, &self.keys, &push)
-            .await?;
-        tracing::info!(request_id = request.id, "delivered a request");
-        Ok(())
+            .await
     }
 
     async fn publish_registration(&self) -> anyhow::Result<()> {
@@ -195,20 +213,18 @@ where
         Ok(())
     }
 
-    async fn poll(&self) -> anyhow::Result<Poll> {
+    async fn poll(&self) -> anyhow::Result<ObservedState<Poll>> {
         let args = serde_json::json!({
             "slot": self.config.slot,
             "identity": self.keys.public_keys().identity,
-            "from_request_id": self.next_request_id,
         });
-        let observed = ViewCall::new::<Json>(
+        ViewCall::new::<Json>(
             self.viewer.clone(),
             self.config.contract_id.clone(),
             ViewArgs::new(method_names::POLL, serde_json::to_vec(&args)?),
         )
         .await
-        .context("failed to poll the governance contract")?;
-        Ok(observed.value)
+        .context("failed to poll the governance contract")
     }
 }
 
@@ -222,10 +238,14 @@ enum Step {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::keys;
+    use crate::{
+        keys,
+        requests::test_utils::{block, queue},
+    };
+    use chain_gateway::event_subscriber::block_events::BlockUpdate;
     use ed25519_dalek::{Signature, VerifyingKey};
     use httpmock::{Method::POST, MockServer};
-    use near_contract_transport::{ObservedState, mock::MockViewContract};
+    use near_contract_transport::mock::MockViewContract;
     use pq_signer_interface::{
         IDENTITY_SIGNATURE_HEADER, SignatureDigest, SignatureScheme, SignerKeys,
         identity_signature_payload,
@@ -270,17 +290,21 @@ mod tests {
         }
     }
 
-    fn active_with_request(keys: &SignerKeys) -> Poll {
+    fn active(keys: &SignerKeys) -> Poll {
         Poll::Active {
             root_secret: keys::test_utils::encrypt_root_secret(keys, 5),
-            next_request: Some(SignatureRequest {
-                id: 7,
-                caller: "bridge.near".parse().unwrap(),
-                path: "treasury".to_string(),
-                scheme: SignatureScheme::BonsaiZcash,
-                digests: vec![SignatureDigest::new([3; 32])],
-            }),
         }
+    }
+
+    fn block_with_request() -> BlockUpdate {
+        let request = SignatureRequest {
+            id: 7,
+            caller: "bridge.near".parse().unwrap(),
+            path: "treasury".to_string(),
+            scheme: SignatureScheme::BonsaiZcash,
+            digests: vec![SignatureDigest::new([3; 32])],
+        };
+        block(1, vec![request.to_log()])
     }
 
     #[tokio::test]
@@ -291,7 +315,15 @@ mod tests {
         let viewer = viewer(&Poll::Unauthorized);
         let publisher = RecordRegistrations::default();
         let pusher = HttpPusher::new().unwrap();
-        let session = Session::new(&config, &viewer, &FixtureAttester, &publisher, &pusher);
+        let (_node, mut queue) = queue();
+        let session = Session::new(
+            &config,
+            &viewer,
+            &FixtureAttester,
+            &publisher,
+            &pusher,
+            &mut queue,
+        );
 
         // When
         session.publish_registration().await.unwrap();
@@ -331,9 +363,18 @@ mod tests {
         let viewer = viewer(&Poll::Unauthorized);
         let publisher = RecordRegistrations::default();
         let pusher = HttpPusher::new().unwrap();
-        let mut session = Session::new(&config, &viewer, &FixtureAttester, &publisher, &pusher);
+        let (node, mut queue) = queue();
+        node.try_send(block_with_request()).unwrap();
+        let mut session = Session::new(
+            &config,
+            &viewer,
+            &FixtureAttester,
+            &publisher,
+            &pusher,
+            &mut queue,
+        );
         let keys = session.keys.public_keys();
-        viewer.set_response(Ok(observed(&active_with_request(&keys))));
+        viewer.set_response(Ok(observed(&active(&keys))));
 
         // When
         session.step().await.unwrap();
@@ -356,7 +397,7 @@ mod tests {
             b"ZcashT",
             &push.signatures[0].signature
         ));
-        assert_eq!(session.next_request_id, 8);
+        assert!(session.queue.take_next().is_none());
     }
 
     #[rstest]
@@ -376,16 +417,50 @@ mod tests {
         let viewer = viewer(&Poll::Unauthorized);
         let publisher = RecordRegistrations::default();
         let pusher = HttpPusher::new().unwrap();
-        let mut session = Session::new(&config, &viewer, &FixtureAttester, &publisher, &pusher);
-        viewer.set_response(Ok(observed(&active_with_request(
-            &session.keys.public_keys(),
-        ))));
+        let (node, mut queue) = queue();
+        node.try_send(block_with_request()).unwrap();
+        let mut session = Session::new(
+            &config,
+            &viewer,
+            &FixtureAttester,
+            &publisher,
+            &pusher,
+            &mut queue,
+        );
+        viewer.set_response(Ok(observed(&active(&session.keys.public_keys()))));
 
         // When
-        let result = session.step().await;
+        session.step().await.unwrap();
 
         // Then
-        assert!(result.is_err());
-        assert_eq!(session.next_request_id, 0);
+        time::pause();
+        time::advance(Duration::from_mins(1)).await;
+        assert_eq!(session.queue.take_next().unwrap().request().id, 7);
+    }
+
+    #[tokio::test]
+    async fn step__should_drop_requests_from_before_a_pause() {
+        // Given
+        let server = MockServer::start_async().await;
+        let config = config(&server);
+        let viewer = viewer(&Poll::Paused);
+        let publisher = RecordRegistrations::default();
+        let pusher = HttpPusher::new().unwrap();
+        let (node, mut queue) = queue();
+        node.try_send(block_with_request()).unwrap();
+        let mut session = Session::new(
+            &config,
+            &viewer,
+            &FixtureAttester,
+            &publisher,
+            &pusher,
+            &mut queue,
+        );
+
+        // When
+        session.step().await.unwrap();
+
+        // Then
+        assert!(session.queue.take_next().is_none());
     }
 }

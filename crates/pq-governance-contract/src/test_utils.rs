@@ -16,7 +16,6 @@ pub const OTHER_REQUESTER: &str = "wallet.near";
 pub const OPERATOR: &str = "operator.near";
 pub const SLOT: SlotId = 0;
 pub const APPROVAL_DELAY_SECONDS: u64 = 1_000;
-pub const REQUEST_TTL_SECONDS: u64 = 500;
 pub const NOW_SECONDS: u64 = attestation::VALID_ATTESTATION_TIMESTAMP;
 
 pub fn call_as(caller: &str, now_seconds: u64) {
@@ -44,7 +43,6 @@ pub fn contract() -> PqGovernance {
         tee_verifier: "tee-verifier.near".parse().unwrap(),
         genesis_hash: GenesisHash::MAINNET,
         image_approval_delay_seconds: APPROVAL_DELAY_SECONDS,
-        request_ttl_seconds: REQUEST_TTL_SECONDS,
     })
 }
 

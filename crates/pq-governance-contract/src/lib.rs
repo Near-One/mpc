@@ -1,5 +1,5 @@
-//! Decides which signers receive the root secret of the signing keys, and queues signature
-//! requests for them.
+//! Decides which signers receive the root secret of the signing keys, and announces
+//! signature requests to them.
 //!
 //! The account id of this contract is part of every signing key: if the account is lost, so are the
 //! keys.
@@ -14,10 +14,7 @@ use near_mpc_contract_interface::types::DomainId;
 use near_sdk::{AccountId, BorshStorageKey, PanicOnDefault, env, near, require, store::LookupMap};
 use pq_signer_interface::{ImageApproval, InitArgs, RequestId, SlotId};
 
-use crate::{
-    registration::RegisteredSigner,
-    requests::{KeyId, StoredRequest},
-};
+use crate::{registration::RegisteredSigner, requests::KeyId};
 
 /// The most cosigners that a Zcash input can check.
 const MAX_SLOTS: usize = 20;
@@ -34,15 +31,12 @@ pub struct PqGovernance {
     tee_verifier: AccountId,
     genesis_hash: GenesisHash,
     image_approval_delay_seconds: u64,
-    request_ttl_seconds: u64,
     paused: bool,
     images: Vec<ApprovedImage>,
     /// Oldest first.
     signers: LookupMap<SlotId, Vec<RegisteredSigner>>,
     /// Never decreases, so a key stays within its budget even if every signer loses its state.
     signatures_used: LookupMap<KeyId, u64>,
-    requests: LookupMap<RequestId, StoredRequest>,
-    oldest_request_id: RequestId,
     next_request_id: RequestId,
 }
 
@@ -58,7 +52,6 @@ struct ApprovedImage {
 enum StorageKey {
     Signers,
     SignaturesUsed,
-    Requests,
 }
 
 #[near]
@@ -79,13 +72,10 @@ impl PqGovernance {
             tee_verifier: args.tee_verifier,
             genesis_hash: args.genesis_hash,
             image_approval_delay_seconds: args.image_approval_delay_seconds,
-            request_ttl_seconds: args.request_ttl_seconds,
             paused: false,
             images: Vec::new(),
             signers: LookupMap::new(StorageKey::Signers),
             signatures_used: LookupMap::new(StorageKey::SignaturesUsed),
-            requests: LookupMap::new(StorageKey::Requests),
-            oldest_request_id: 0,
             next_request_id: 0,
         }
     }
