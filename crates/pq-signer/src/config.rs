@@ -11,8 +11,7 @@ use mpc_primitives::hash::GenesisHash;
 use near_account_id::AccountId;
 use near_mpc_bounded_collections::NonEmptyVec;
 use pq_signer_interface::SlotId;
-use reqwest::Url;
-use serde::{Deserialize, Deserializer, de::Error as _};
+use serde::Deserialize;
 use tee_authority::tee_authority::{DstackTeeAuthorityConfig, TeeAuthority};
 
 /// The launcher sets `home_dir`, `tee` and `node`, and rejects an operator config that sets them to
@@ -27,9 +26,6 @@ pub struct StartConfig {
     pub node: ChainConfig,
 
     pub slot: SlotId,
-    /// Endpoint that receives public keys and signatures.
-    #[serde(deserialize_with = "deserialize_https_url")]
-    pub delivery_url: Url,
     pub near: NearNetworkConfig,
     /// Where to fetch the collateral of TDX quotes. Tried in order.
     pub pccs_endpoints: NonEmptyVec<PccsEndpointConfig>,
@@ -78,14 +74,6 @@ impl StartConfig {
             TeeAuthorityConfig::Local => anyhow::bail!("the signer only runs in a TEE"),
         }
     }
-}
-
-fn deserialize_https_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Url, D::Error> {
-    let url = Url::deserialize(deserializer)?;
-    if url.scheme() != "https" {
-        return Err(D::Error::custom("the URL must use https"));
-    }
-    Ok(url)
 }
 
 #[cfg(test)]
@@ -169,22 +157,6 @@ mod tests {
 
         // Then
         assert!(error.to_string().contains(reason), "{error}");
-    }
-
-    #[test]
-    fn start_config__should_reject_a_delivery_url_without_tls() {
-        // Given
-        let operator_config = operator_config().replace("https://signatures", "http://signatures");
-        assert!(operator_config.contains("http://signatures"));
-
-        // When
-        let error = launch(&operator_config, dstack()).unwrap_err();
-
-        // Then
-        assert!(
-            error.to_string().contains("the URL must use https"),
-            "{error}"
-        );
     }
 
     #[test]

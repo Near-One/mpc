@@ -10,7 +10,6 @@ port_mappings = [{ host = 24567, container = 24567 }]
 # config that sets them to anything else.
 [mpc_node_config]
 slot = 0
-delivery_url = "https://signatures.example.com/signatures"
 
 [[mpc_node_config.pccs_endpoints]]
 url = "https://pccs.phala.network/"

@@ -1,5 +1,5 @@
-//! Decides which signers receive the root secret of the signing keys, announces signature requests
-//! to them, and returns the signatures to callers that want them on chain.
+//! Decides which signers receive the root secret of the signing keys, hands signature requests to
+//! them, and returns the signatures to the callers.
 //!
 //! The account id of this contract is part of every signing key: if the account is lost, so are the
 //! keys.
@@ -12,7 +12,10 @@ mod responses;
 
 use mpc_primitives::hash::{GenesisHash, NodeImageHash};
 use near_mpc_contract_interface::types::DomainId;
-use near_sdk::{AccountId, BorshStorageKey, PanicOnDefault, env, near, require, store::LookupMap};
+use near_sdk::{
+    AccountId, BorshStorageKey, PanicOnDefault, env, near, require,
+    store::{IterableMap, LookupMap},
+};
 use pq_signer_interface::{ImageApproval, InitArgs, RequestId, SignerResponse, SlotId};
 
 use crate::{registration::RegisteredSigner, requests::KeyId, responses::PendingRequest};
@@ -39,7 +42,9 @@ pub struct PqGovernance {
     /// Never decreases, so a key stays within its budget even if every signer loses its state.
     signatures_used: LookupMap<KeyId, u64>,
     next_request_id: RequestId,
-    pending: LookupMap<RequestId, PendingRequest>,
+    /// Earlier requests are from before a pause, and must not be signed any more.
+    first_valid_request_id: RequestId,
+    pending: IterableMap<RequestId, PendingRequest>,
     /// Only responses to pending requests.
     responses: LookupMap<(RequestId, SlotId), SignerResponse>,
 }
@@ -83,7 +88,8 @@ impl PqGovernance {
             signers: LookupMap::new(StorageKey::Signers),
             signatures_used: LookupMap::new(StorageKey::SignaturesUsed),
             next_request_id: 0,
-            pending: LookupMap::new(StorageKey::Pending),
+            first_valid_request_id: 0,
+            pending: IterableMap::new(StorageKey::Pending),
             responses: LookupMap::new(StorageKey::Responses),
         }
     }
@@ -137,9 +143,11 @@ impl PqGovernance {
         self.requesters.retain(|account| *account != requester);
     }
 
+    /// Also cancels all open requests.
     pub fn pause(&mut self) {
         self.assert_owner();
         self.paused = true;
+        self.first_valid_request_id = self.next_request_id;
     }
 
     pub fn unpause(&mut self) {

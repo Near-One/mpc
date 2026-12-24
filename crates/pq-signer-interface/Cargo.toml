@@ -14,8 +14,6 @@ mpc-primitives = { workspace = true }
 near-account-id = { workspace = true, features = ["borsh", "serde"] }
 near-mpc-contract-interface = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
-serde_with = { workspace = true, features = ["base64"] }
 sha2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -23,6 +21,7 @@ schemars = { workspace = true, optional = true }
 
 [dev-dependencies]
 rstest = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

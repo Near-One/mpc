@@ -19,7 +19,7 @@ The launcher rejects an operator config that changes the contract, the chain or 
 The signer creates the content of its home directory itself, runs as a non-root user on a read-only
 root filesystem, and has no RPC port.
 
-The operator chooses the slot, the delivery URL, the boot nodes, the public address and the servers
+The operator chooses the slot, the boot nodes, the public address and the servers
 for attestation collateral.
 
 ## Steps
@@ -47,7 +47,7 @@ for attestation collateral.
 5. **Register.** Once its NEAR node is synced, the signer logs the arguments of
    `request_root_secret`. Submit them from the slot operator's account. Until it is registered, the
    signer logs a new attestation every 10 minutes; use the latest.
-6. **Let it respond on chain.** The signer also logs an access key. Add it to the slot operator's
+6. **Let it respond.** The signer also logs an access key. Add it to the slot operator's
    account as a function-call key for the method `respond` of the governance contract. The signer
    uses it to return signatures to callers of `sign`, and the operator's account pays the gas.
 

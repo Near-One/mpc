@@ -27,7 +27,6 @@ pub const MAX_PATH_BYTES: usize = 256;
 const SIGNER_BINDING_TAG: &[u8] = b"near-pq-signer/binding/v1";
 
 pub mod method_names {
-    pub const AWAITS_RESPONSE: &str = "awaits_response";
     pub const POLL: &str = "poll";
     pub const REQUEST_ROOT_SECRET: &str = "request_root_secret";
     pub const RESPOND: &str = "respond";
@@ -134,8 +133,7 @@ impl SignatureScheme {
 pub struct SignerKeys {
     /// The MPC network encrypts the root secret to this key.
     pub ckd: CKDAppPublicKeyPV,
-    /// Signs everything the signer pushes, and its calls of `respond`. These are only possible if it
-    /// is an access key of the slot's operator.
+    /// Signs the signer's calls of `respond`, so it must be an access key of the slot's operator.
     pub identity: Ed25519PublicKey,
 }
 
@@ -155,6 +153,8 @@ pub enum Poll {
         root_secret: EncryptedRootSecret,
         /// The account that the signer sends its transactions from.
         operator: AccountId,
+        /// Requests that still need a response from the slot, though not always all of them.
+        requests: Vec<SignatureRequest>,
     },
 }
 
@@ -169,9 +169,12 @@ pub struct EncryptedRootSecret {
     pub big_c: Bls12381G1PublicKey,
 }
 
-/// A request that the governance contract has accepted. The contract does not store it, but announces
-/// it with [`Self::to_log`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// A request that the governance contract has accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema, borsh::BorshSchema)
+)]
 pub struct SignatureRequest {
     pub id: RequestId,
     pub caller: AccountId,
@@ -179,17 +182,6 @@ pub struct SignatureRequest {
     pub scheme: SignatureScheme,
     /// If empty, the signer only returns the public key.
     pub digests: Vec<SignatureDigest>,
-    pub delivery: Delivery,
-}
-
-/// Where signers send the result of a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Delivery {
-    /// To the delivery endpoint of the signer, as a [`SignerPush`](crate::SignerPush).
-    Http,
-    /// To the governance contract, as a [`SignerResponse`]. The contract returns it to the caller.
-    Contract,
 }
 
 /// The result of one slot. The governance contract returns a borsh-encoded list of these to the
@@ -274,7 +266,7 @@ mod tests {
         assert_ne!(binding, reference);
     }
 
-    /// The contract stores the first encoding, and requests and pushes use the second.
+    /// The contract stores the first encoding, and callers use the second.
     #[rstest]
     #[case(SignatureScheme::BonsaiZcash, 0, "bonsai_zcash")]
     #[case(SignatureScheme::BonsaiZcashHighVolume, 1, "bonsai_zcash_high_volume")]

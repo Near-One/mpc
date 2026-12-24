@@ -1,4 +1,3 @@
-mod delivery_endpoint;
 mod signer_node;
 mod zcash;
 
@@ -13,15 +12,14 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainId, DomainPurpose, Ed25519PublicKey, Protocol, ReconstructionThreshold,
 };
 use pq_signer_interface::{
-    ImageApproval, InitArgs, MAX_DIGESTS_PER_REQUEST, RequestId, SignatureDigest, SignatureScheme,
-    SignerKeys, SignerResponse, SlotId, method_names,
+    ImageApproval, InitArgs, MAX_DIGESTS_PER_REQUEST, SignatureDigest, SignatureScheme, SignerKeys,
+    SignerResponse, SlotId, method_names,
 };
 use serde_json::json;
 use test_utils::attestation;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::common;
-use delivery_endpoint::DeliveryEndpoint;
 use signer_node::SignerNode;
 use zcash::Withdrawal;
 
@@ -36,38 +34,6 @@ const CALL_GAS: NearGas = NearGas::from_tgas(100);
 async fn pq_signer__should_sign_a_zcash_transaction_requested_on_chain() {
     // Given
     let bridge = Bridge::start(common::PQ_SIGNER_PORT_SEED).await;
-    let scenario = bridge.with_registered_signer(async |identity| {
-        let request_id = bridge.request_signature(&[]).await;
-        let treasury_public_key = bridge
-            .endpoint
-            .wait_for(request_id, &identity)
-            .await
-            .public_key;
-        let withdrawal = Withdrawal::new(&treasury_public_key);
-
-        // When
-        let digests = withdrawal.signature_digests();
-        let request_id = bridge.request_signature(&digests).await;
-        let result = bridge.endpoint.wait_for(request_id, &identity).await;
-
-        let signatures: Vec<_> = result
-            .signatures
-            .into_iter()
-            .map(|signed_digest| signed_digest.signature)
-            .collect();
-        (withdrawal.sign(&signatures), withdrawal)
-    });
-    let (transaction, withdrawal) = scenario.await;
-
-    // Then
-    withdrawal.assert_valid_spend(&transaction);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[expect(non_snake_case)]
-async fn pq_signer__should_return_signatures_to_the_caller() {
-    // Given
-    let bridge = Bridge::start(common::PQ_SIGNER_ON_CHAIN_PORT_SEED).await;
     let scenario = bridge.with_registered_signer(async |_| {
         let treasury_public_key = bridge.sign(&[]).await.public_key;
         let withdrawal = Withdrawal::new(&treasury_public_key);
@@ -109,15 +75,23 @@ async fn pq_signer__should_return_the_largest_request_to_the_caller() {
 async fn pq_signer__should_recover_the_same_key_after_a_tee_is_lost() {
     // Given
     let bridge = Bridge::start(common::PQ_SIGNER_RECOVERY_PORT_SEED).await;
-    let request_public_key = async |identity: Ed25519PublicKey| {
-        let request_id = bridge.request_signature(&[]).await;
-        let result = bridge.endpoint.wait_for(request_id, &identity).await;
-        (identity, result.public_key)
-    };
-    let (lost_identity, original_key) = bridge.with_registered_signer(request_public_key).await;
+    let (lost_identity, original_key) = bridge
+        .with_registered_signer(async |identity| (identity, bridge.sign(&[]).await.public_key))
+        .await;
 
     // When
-    let (new_identity, recovered_key) = bridge.with_registered_signer(request_public_key).await;
+    let (sender, recovered_key) = oneshot::channel();
+    let request_without_a_signer = async {
+        let response = bridge.sign(&[]).await;
+        sender
+            .send(response.public_key)
+            .expect("the new signer should still be running");
+    };
+    let new_signer = bridge.with_registered_signer(async |identity| {
+        let key = recovered_key.await.expect("the request should be answered");
+        (identity, key)
+    });
+    let ((), (new_identity, recovered_key)) = tokio::join!(request_without_a_signer, new_signer);
 
     // Then
     assert_ne!(new_identity, lost_identity);
@@ -128,7 +102,6 @@ async fn pq_signer__should_recover_the_same_key_after_a_tee_is_lost() {
 struct Bridge {
     // Stops before the sandbox that it follows.
     signer_node: SignerNode,
-    endpoint: DeliveryEndpoint,
     contract_id: AccountId,
     dao: Account,
     requester: Account,
@@ -179,7 +152,6 @@ impl Bridge {
         let signer_node = SignerNode::start(&cluster, &contract_id).await;
         let bridge = Self {
             signer_node,
-            endpoint: DeliveryEndpoint::start().await,
             contract_id,
             dao,
             requester,
@@ -219,9 +191,9 @@ impl Bridge {
         scenario: impl AsyncFnOnce(Ed25519PublicKey) -> T,
     ) -> T {
         let (sender, mut registrations) = mpsc::unbounded_channel();
-        let signer =
-            self.signer_node
-                .run_signer(self.contract_id.clone(), self.endpoint.url(), sender);
+        let signer = self
+            .signer_node
+            .run_signer(self.contract_id.clone(), sender);
         let scenario = async {
             let registration = registrations
                 .recv()
@@ -278,22 +250,6 @@ impl Bridge {
             .value;
         assert!(active.contains(&keys.identity));
         keys.identity
-    }
-
-    async fn request_signature(&self, digests: &[[u8; 32]]) -> RequestId {
-        let digests: Vec<_> = digests.iter().copied().map(SignatureDigest::new).collect();
-        self.call(
-            &self.requester,
-            "request_signature",
-            &json!({
-                "path": TREASURY_PATH,
-                "scheme": SignatureScheme::BonsaiZcash,
-                "digests": digests,
-            }),
-        )
-        .await
-        .json()
-        .expect("the contract should return the request id")
     }
 
     /// Waits for the only slot to respond.

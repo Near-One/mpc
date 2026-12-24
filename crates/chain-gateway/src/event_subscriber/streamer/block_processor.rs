@@ -12,7 +12,7 @@ use crate::{
     event_subscriber::{
         block_events::{
             BlockContext, BlockUpdate, EventData, ExecutorFunctionCallSuccessWithPromiseData,
-            ExecutorLogsData, MatchedEvent, ReceiverFunctionCallData,
+            MatchedEvent, ReceiverFunctionCallData,
         },
         metrics::{
             MPC_BLOCK_UPDATES_DROPPED, MPC_BLOCKS_RECEIVED_FROM_INDEXER,
@@ -114,38 +114,12 @@ fn match_block_events(
 }
 
 impl BlockEvents {
-    fn process_logs(
-        &self,
-        processed_events: &mut Vec<MatchedEvent>,
-        outcome: &IndexerExecutionOutcomeWithReceipt,
-    ) {
-        let execution = &outcome.execution_outcome.outcome;
-        let Some(event_ids) = self.executor_logs_events.get(&execution.executor_id) else {
-            return;
-        };
-        // A failed receipt keeps its logs, but has no effect on the contract.
-        if execution.logs.is_empty() || !is_success(&execution.status) {
-            return;
-        }
-        for event_id in event_ids {
-            processed_events.push(MatchedEvent {
-                id: *event_id,
-                event_data: EventData::ExecutorLogs(ExecutorLogsData {
-                    receipt_id: outcome.receipt.receipt_id,
-                    logs: execution.logs.clone(),
-                }),
-            });
-        }
-    }
-
     // Constructs and appends all events matching this receipt to processed_events.
     fn process_receipt(
         &self,
         processed_events: &mut Vec<MatchedEvent>,
         outcome: &IndexerExecutionOutcomeWithReceipt,
     ) {
-        self.process_logs(processed_events, outcome);
-
         // First, check if the executor or receiver of this receipt matches one of the events we
         // are monitoring.
         let execution_outcome = &outcome.execution_outcome;
@@ -189,7 +163,10 @@ impl BlockEvents {
             receiver_event_candidates.and_then(|candidates| candidates.get(contract_method_name));
 
         if let Some(receiver_event_ids) = receiver_event_ids {
-            let is_success = is_success(&execution_outcome.outcome.status);
+            let is_success = matches!(
+                execution_outcome.outcome.status,
+                ExecutionStatusView::SuccessValue(_) | ExecutionStatusView::SuccessReceiptId(_)
+            );
 
             for event_id in receiver_event_ids {
                 processed_events.push(MatchedEvent {
@@ -242,13 +219,6 @@ impl BlockEvents {
     }
 }
 
-fn is_success(status: &ExecutionStatusView) -> bool {
-    matches!(
-        status,
-        ExecutionStatusView::SuccessValue(_) | ExecutionStatusView::SuccessReceiptId(_)
-    )
-}
-
 fn try_extract_function_call_args(receipt: &ReceiptView) -> Option<(&FunctionArgs, &String)> {
     let ReceiptEnumView::Action { ref actions, .. } = receipt.receipt else {
         return None;
@@ -268,79 +238,4 @@ fn try_extract_function_call_args(receipt: &ReceiptView) -> Option<(&FunctionArg
     tracing::debug!(target: "chain indexer", "found `{}` function call", method_name);
 
     Some((args, method_name))
-}
-
-#[cfg(test)]
-#[expect(non_snake_case)]
-mod tests {
-    use super::*;
-    use crate::event_subscriber::{
-        block_events::BlockEventId,
-        streamer::config::StreamerConfig,
-        subscriber::{BlockEventSubscription, BlockEventSubscriptions},
-    };
-    use rstest::rstest;
-    use serde_json::json;
-
-    fn outcome(executor: &str, status: serde_json::Value) -> IndexerExecutionOutcomeWithReceipt {
-        let hash = CryptoHash::default();
-        serde_json::from_value(json!({
-            "execution_outcome": {
-                "proof": [],
-                "block_hash": hash,
-                "id": hash,
-                "outcome": {
-                    "logs": ["first", "second"],
-                    "receipt_ids": [],
-                    "gas_burnt": 0,
-                    "tokens_burnt": "0",
-                    "executor_id": executor,
-                    "status": status,
-                },
-            },
-            "receipt": {
-                "predecessor_id": "caller.near",
-                "receiver_id": executor,
-                "receipt_id": hash,
-                "receipt": { "Data": { "data_id": hash, "data": null, "is_promise_resume": false } },
-            },
-        }))
-        .unwrap()
-    }
-
-    #[rstest]
-    #[case::value("contract.near", json!({ "SuccessValue": "" }), true)]
-    #[case::promise("contract.near", json!({ "SuccessReceiptId": CryptoHash::default() }), true)]
-    #[case::failed("contract.near", json!({ "Failure": { "InvalidTxError": "Expired" } }), false)]
-    #[case::other_contract("other.near", json!({ "SuccessValue": "" }), false)]
-    fn process_receipt__should_only_emit_logs_of_successful_receipts_on_the_contract(
-        #[case] executor: &str,
-        #[case] status: serde_json::Value,
-        #[case] is_emitted: bool,
-    ) {
-        // Given
-        let mut subscriptions = BlockEventSubscriptions::new(1);
-        let id = subscriptions.subscribe(BlockEventSubscription::ExecutorLogs {
-            executor_id: "contract.near".parse().unwrap(),
-        });
-        let StreamerConfig { block_events, .. } = subscriptions.into();
-        let mut events = vec![];
-
-        // When
-        block_events.process_receipt(&mut events, &outcome(executor, status));
-
-        // Then
-        let logs: Vec<(BlockEventId, EventData)> = events
-            .into_iter()
-            .map(|event| (event.id, event.event_data))
-            .collect();
-        let expected = is_emitted.then(|| {
-            let data = ExecutorLogsData {
-                receipt_id: CryptoHash::default(),
-                logs: vec!["first".to_string(), "second".to_string()],
-            };
-            (id, EventData::ExecutorLogs(data))
-        });
-        assert_eq!(logs, Vec::from_iter(expected));
-    }
 }

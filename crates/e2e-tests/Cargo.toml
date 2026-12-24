@@ -40,7 +40,6 @@ toml = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
-axum = { workspace = true }
 blstrs = { workspace = true }
 borsh = { workspace = true }
 chain-gateway = { workspace = true }

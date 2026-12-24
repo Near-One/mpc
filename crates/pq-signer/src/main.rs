@@ -4,13 +4,10 @@ use anyhow::{Context as _, bail, ensure};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use chain_gateway::{ChainGateway, NodeConfig, NodeHandle};
 use clap::Parser;
-use near_indexer::near_primitives::types::Finality;
 use near_mpc_contract_interface::types::Ed25519PublicKey;
 use pq_signer::{
     config::StartConfig,
     near_home,
-    push::HttpPusher,
-    requests::{self, RequestQueue},
     session::{Config, PublishRegistration, Session},
 };
 use pq_signer_interface::method_names;
@@ -51,19 +48,16 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run(config: StartConfig, attester: TeeAuthority) -> anyhow::Result<()> {
-    let contract_id = config.node.indexer.governance_contract_id.clone();
-    let (gateway, node, blocks) = ChainGateway::start(
-        NodeConfig::new(config.home_dir.clone()).with_finality(Finality::Final),
-        Some(requests::subscription(contract_id)),
+    let (gateway, node, _) = ChainGateway::start(
+        NodeConfig::new(config.home_dir.clone()),
+        None,
         CancellationToken::new(),
     )
     .await
     .context("failed to start the NEAR node")?;
-    let blocks = blocks.context("the NEAR node should stream blocks")?;
-    let queue = RequestQueue::new(blocks.updates);
 
     tokio::select! {
-        result = sign_requests(&gateway, config, attester, queue) => result,
+        result = sign_requests(&gateway, config, attester) => result,
         () = node_stopped(&node) => bail!("the NEAR node stopped"),
         result = shutdown_signal() => result.context("failed to listen for the shutdown signal"),
     }
@@ -91,7 +85,6 @@ async fn sign_requests(
     gateway: &ChainGateway,
     config: StartConfig,
     attester: TeeAuthority,
-    mut queue: RequestQueue,
 ) -> anyhow::Result<()> {
     let contract = config.node.indexer;
     let genesis_hash = gateway
@@ -109,21 +102,12 @@ async fn sign_requests(
         contract_id: contract.governance_contract_id,
         genesis_hash,
         slot: config.slot,
-        delivery_url: config.delivery_url,
     };
-    let pusher = HttpPusher::new()?;
+    gateway.ensure_head_follows_tip().await;
     loop {
-        Session::new(
-            &config,
-            gateway,
-            gateway,
-            &attester,
-            &LogRegistration,
-            &pusher,
-            &mut queue,
-        )
-        .run()
-        .await?;
+        Session::new(&config, gateway, gateway, &attester, &LogRegistration)
+            .run()
+            .await;
     }
 }
 

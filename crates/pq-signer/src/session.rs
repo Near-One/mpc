@@ -1,6 +1,6 @@
 //! Follows the governance contract for the lifetime of one registration.
 
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use anyhow::Context as _;
 use chain_gateway::transaction_sender::{SubmitFunctionCall, TransactionSigner};
@@ -10,29 +10,23 @@ use mpc_attestation::{
 };
 use mpc_primitives::hash::GenesisHash;
 use near_account_id::AccountId;
-use near_contract_transport::{
-    FunctionCallArgs, Json, NearGas, ObservedState, ViewArgs, ViewCall, ViewContract,
-};
+use near_contract_transport::{FunctionCallArgs, Json, NearGas, ViewArgs, ViewCall, ViewContract};
 use near_mpc_contract_interface::types::Ed25519PublicKey;
 use pq_signer_interface::{
-    Delivery, EncryptedRootSecret, PUSH_VERSION, Poll, RequestId, SignatureRequest, SignerPush,
-    SignerResponse, SlotId, method_names, signer_binding,
+    EncryptedRootSecret, Poll, RequestId, SignatureRequest, SignerResponse, SlotId, method_names,
+    signer_binding,
 };
-use reqwest::Url;
-use serde::de::DeserializeOwned;
 use tee_authority::tee_authority::TeeAuthority;
 use tokio::time::{self, Instant};
 
-use crate::{
-    keys::{SessionKeys, SignedRequest},
-    push::HttpPusher,
-    requests::RequestQueue,
-};
+use crate::keys::{SessionKeys, SignedRequest};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const REGISTRATION_POLL_INTERVAL: Duration = Duration::from_secs(10);
 /// Leaves the operator time to submit a registration before the next one replaces it.
 const REGISTRATION_INTERVAL: Duration = Duration::from_mins(10);
+/// Leaves a response time to show up in final state. Until then, the contract still asks for it.
+const RETRY_INTERVAL: Duration = Duration::from_secs(10);
 /// About twice what the largest response needs.
 const RESPOND_GAS: NearGas = NearGas::from_tgas(100);
 
@@ -40,7 +34,6 @@ pub struct Config {
     pub contract_id: AccountId,
     pub genesis_hash: GenesisHash,
     pub slot: SlotId,
-    pub delivery_url: Url,
 }
 
 /// Produces the TEE's proof that this process generated some public keys.
@@ -76,12 +69,11 @@ pub struct Session<'a, Viewer, Submitter, Attester, Publisher> {
     submitter: &'a Submitter,
     attester: &'a Attester,
     publisher: &'a Publisher,
-    pusher: &'a HttpPusher,
-    /// Outlives the session, so that a new registration does not lose requests.
-    queue: &'a mut RequestQueue,
     keys: SessionKeys,
     /// Kept between transactions, because it counts their nonces.
     transaction_signer: Option<TransactionSigner>,
+    /// When the open requests were last served.
+    attempts: HashMap<RequestId, Instant>,
 }
 
 impl<'a, Viewer, Submitter, Attester, Publisher> Session<'a, Viewer, Submitter, Attester, Publisher>
@@ -97,8 +89,6 @@ where
         submitter: &'a Submitter,
         attester: &'a Attester,
         publisher: &'a Publisher,
-        pusher: &'a HttpPusher,
-        queue: &'a mut RequestQueue,
     ) -> Self {
         Self {
             config,
@@ -106,54 +96,43 @@ where
             submitter,
             attester,
             publisher,
-            pusher,
-            queue,
             keys: SessionKeys::generate(),
             transaction_signer: None,
+            attempts: HashMap::new(),
         }
     }
 
     /// Registers the signer, then signs requests until the contract withdraws the registration.
-    /// Fails only if the NEAR node has stopped.
-    pub async fn run(mut self) -> anyhow::Result<()> {
-        self.wait_until_registered().await?;
+    pub async fn run(mut self) {
+        self.wait_until_registered().await;
         tracing::info!("the signer is registered");
         loop {
-            let delay = match self.step().await? {
+            match self.step().await {
                 Step::Unauthorized => {
                     tracing::warn!("the registration has ended");
-                    return Ok(());
+                    return;
                 }
-                Step::Idle => POLL_INTERVAL,
-                Step::Progress => continue,
-            };
-            time::sleep(delay).await;
+                Step::Idle => time::sleep(POLL_INTERVAL).await,
+                Step::Progress => {}
+            }
         }
     }
 
-    async fn wait_until_registered(&mut self) -> anyhow::Result<()> {
+    async fn wait_until_registered(&self) {
         let mut next_registration = Instant::now();
         loop {
-            // Keeps the buffer of the NEAR node from filling up.
-            self.queue.receive()?;
             match self.poll().await {
-                Ok(ObservedState { observed_at, value }) => {
-                    self.queue.remove_expired(observed_at);
-                    if value != Poll::Unauthorized {
-                        return Ok(());
-                    }
-                    if Instant::now() >= next_registration {
-                        match self.publish_registration().await {
-                            Ok(()) => {
-                                tracing::info!(
-                                    "waiting for the operator to submit the registration"
-                                );
-                                next_registration = Instant::now() + REGISTRATION_INTERVAL;
-                            }
-                            Err(err) => tracing::warn!("failed to register: {err:#}"),
+                Ok(Poll::Paused | Poll::Active { .. }) => return,
+                Ok(Poll::Unauthorized) if Instant::now() >= next_registration => {
+                    match self.publish_registration().await {
+                        Ok(()) => {
+                            tracing::info!("waiting for the operator to submit the registration");
+                            next_registration = Instant::now() + REGISTRATION_INTERVAL;
                         }
+                        Err(err) => tracing::warn!("failed to register: {err:#}"),
                     }
                 }
+                Ok(Poll::Unauthorized) => {}
                 Err(err) => tracing::warn!("{err:#}"),
             }
             time::sleep(REGISTRATION_POLL_INTERVAL).await;
@@ -162,47 +141,39 @@ where
 
     /// Serves at most one request. The contract is asked before every request, so that pausing it or
     /// revoking the signer takes effect quickly.
-    async fn step(&mut self) -> anyhow::Result<Step> {
-        // Before the poll, so that its answer is at least as recent as the requests.
-        self.queue.receive()?;
-        let ObservedState { observed_at, value } = match self.poll().await {
-            Ok(observed) => observed,
-            Err(err) => {
-                tracing::warn!("{err:#}");
-                return Ok(Step::Idle);
-            }
-        };
-        self.queue.remove_expired(observed_at);
-        match value {
-            Poll::Unauthorized => Ok(Step::Unauthorized),
-            Poll::Paused => {
-                self.queue.clear();
-                Ok(Step::Idle)
-            }
-            Poll::Active {
+    async fn step(&mut self) -> Step {
+        let (root_secret, operator, requests) = match self.poll().await {
+            Ok(Poll::Active {
                 root_secret,
                 operator,
-            } => {
-                let Some(queued) = self.queue.take_next() else {
-                    return Ok(Step::Idle);
-                };
-                let request = queued.request();
-                match self.serve(&root_secret, operator, request).await {
-                    Ok(Served::Done) => {
-                        tracing::info!(request_id = request.id, "finished a request");
-                    }
-                    Ok(Served::Submitted) => {
-                        tracing::info!(request_id = request.id, "sent a response to the contract");
-                        self.queue.retry(queued);
-                    }
-                    Err(err) => {
-                        tracing::warn!(request_id = request.id, "will retry a request: {err:#}");
-                        self.queue.retry(queued);
-                    }
-                }
-                Ok(Step::Progress)
+                requests,
+            }) => (root_secret, operator, requests),
+            Ok(Poll::Unauthorized) => return Step::Unauthorized,
+            Ok(Poll::Paused) => return Step::Idle,
+            Err(err) => {
+                tracing::warn!("{err:#}");
+                return Step::Idle;
             }
+        };
+        let Some(request) = self.next_request(requests) else {
+            return Step::Idle;
+        };
+        match self.serve(&root_secret, operator, &request).await {
+            Ok(()) => tracing::info!(request_id = request.id, "sent a response"),
+            Err(err) => tracing::warn!(request_id = request.id, "will retry a request: {err:#}"),
         }
+        self.attempts.insert(request.id, Instant::now());
+        Step::Progress
+    }
+
+    fn next_request(&mut self, open_requests: Vec<SignatureRequest>) -> Option<SignatureRequest> {
+        self.attempts
+            .retain(|id, _| open_requests.iter().any(|request| request.id == *id));
+        open_requests.into_iter().find(|request| {
+            self.attempts
+                .get(&request.id)
+                .is_none_or(|attempt| attempt.elapsed() >= RETRY_INTERVAL)
+        })
     }
 
     async fn serve(
@@ -210,47 +181,9 @@ where
         root_secret: &EncryptedRootSecret,
         operator: AccountId,
         request: &SignatureRequest,
-    ) -> anyhow::Result<Served> {
-        match request.delivery {
-            Delivery::Http => {
-                let signed = self.sign(root_secret, request)?;
-                self.push(request, signed).await?;
-                Ok(Served::Done)
-            }
-            Delivery::Contract => {
-                // A submitted transaction can still get lost or fail, so only the contract can tell
-                // whether the request is done.
-                if !self.awaits_response(request.id).await? {
-                    return Ok(Served::Done);
-                }
-                let signed = self.sign(root_secret, request)?;
-                self.respond(operator, request.id, signed).await?;
-                Ok(Served::Submitted)
-            }
-        }
-    }
-
-    fn sign(
-        &self,
-        root_secret: &EncryptedRootSecret,
-        request: &SignatureRequest,
-    ) -> anyhow::Result<SignedRequest> {
-        Ok(self.keys.decrypt_root_secret(root_secret)?.sign(request)?)
-    }
-
-    async fn push(&self, request: &SignatureRequest, signed: SignedRequest) -> anyhow::Result<()> {
-        let push = SignerPush {
-            version: PUSH_VERSION,
-            identity_key: self.keys.public_keys().identity,
-            slot: self.config.slot,
-            request_id: request.id,
-            scheme: request.scheme,
-            public_key: signed.public_key,
-            signatures: signed.signatures,
-        };
-        self.pusher
-            .push(&self.config.delivery_url, &self.keys, &push)
-            .await
+    ) -> anyhow::Result<()> {
+        let signed = self.keys.decrypt_root_secret(root_secret)?.sign(request)?;
+        self.respond(operator, request.id, signed).await
     }
 
     async fn respond(
@@ -262,11 +195,7 @@ where
         let response = SignerResponse {
             slot: self.config.slot,
             public_key: signed.public_key,
-            signatures: signed
-                .signatures
-                .into_iter()
-                .map(|signed_digest| signed_digest.signature)
-                .collect(),
+            signatures: signed.signatures,
         };
         let args =
             borsh::to_vec(&(request_id, response)).context("failed to serialize the response")?;
@@ -300,31 +229,19 @@ where
         Ok(())
     }
 
-    async fn poll(&self) -> anyhow::Result<ObservedState<Poll>> {
+    async fn poll(&self) -> anyhow::Result<Poll> {
         let args = serde_json::json!({
             "slot": self.config.slot,
             "identity": self.keys.public_keys().identity,
         });
-        self.view(method_names::POLL, &args).await
-    }
-
-    async fn awaits_response(&self, request_id: RequestId) -> anyhow::Result<bool> {
-        let args = serde_json::json!({ "request_id": request_id, "slot": self.config.slot });
-        Ok(self.view(method_names::AWAITS_RESPONSE, &args).await?.value)
-    }
-
-    async fn view<T: DeserializeOwned + Send + 'static>(
-        &self,
-        method: &str,
-        args: &serde_json::Value,
-    ) -> anyhow::Result<ObservedState<T>> {
-        ViewCall::new::<Json>(
+        let observed = ViewCall::new::<Json>(
             self.viewer.clone(),
             self.config.contract_id.clone(),
-            ViewArgs::new(method, serde_json::to_vec(args)?),
+            ViewArgs::new(method_names::POLL, serde_json::to_vec(&args)?),
         )
         .await
-        .with_context(|| format!("failed to call `{method}` of the governance contract"))
+        .context("failed to poll the governance contract")?;
+        Ok(observed.value)
     }
 }
 
@@ -334,35 +251,23 @@ enum Step {
     Progress,
 }
 
-enum Served {
-    Done,
-    /// The response still has to reach the contract.
-    Submitted,
-}
-
 #[cfg(test)]
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::{
-        keys,
-        requests::test_utils::{block, queue},
-    };
+    use crate::keys;
     use chain_gateway::{
-        event_subscriber::block_events::BlockUpdate, mock::MockChainState,
+        mock::{MockChainState, MockError},
         types::LatestFinalBlockInfo,
     };
-    use ed25519_dalek::{Signature, VerifyingKey};
-    use httpmock::{Method::POST, MockServer};
-    use near_contract_transport::mock::MockViewContract;
-    use near_indexer::near_primitives::{hash::CryptoHash, transaction::Action};
-    use pq_signer_interface::{
-        IDENTITY_SIGNATURE_HEADER, SignatureDigest, SignatureScheme, SignerKeys,
-        identity_signature_payload,
+    use near_contract_transport::{ObservedState, mock::MockViewContract};
+    use near_indexer::near_primitives::{
+        hash::CryptoHash,
+        transaction::{Action, FunctionCallAction},
     };
+    use pq_signer_interface::{SignatureDigest, SignatureScheme, SignerKeys};
     use rstest::rstest;
-    use serde::Serialize;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
 
     const OPERATOR: &str = "operator.near";
 
@@ -392,17 +297,19 @@ mod tests {
         viewer: MockViewContract,
         submitter: MockChainState,
         publisher: RecordRegistrations,
-        pusher: HttpPusher,
     }
 
     impl Fixture {
-        fn new(server: &MockServer, poll: &Poll) -> Self {
+        fn new(poll: &Poll) -> Self {
+            Self::with_submissions(poll, Ok(()))
+        }
+
+        fn with_submissions(poll: &Poll, result: Result<(), MockError>) -> Self {
             Self {
                 config: Config {
                     contract_id: "governance.near".parse().unwrap(),
                     genesis_hash: GenesisHash::MAINNET,
                     slot: 1,
-                    delivery_url: server.url("/signatures").parse().unwrap(),
                 },
                 viewer: MockViewContract::new(Ok(observed(poll))),
                 submitter: MockChainState::builder()
@@ -410,72 +317,86 @@ mod tests {
                         observed_at: 1.into(),
                         value: CryptoHash::default(),
                     }))
-                    .with_signed_transaction_submitter_response(Ok(()))
+                    .with_signed_transaction_submitter_response(result)
                     .build(),
                 publisher: RecordRegistrations::default(),
-                pusher: HttpPusher::new().unwrap(),
             }
         }
 
-        fn session<'a>(&'a self, queue: &'a mut RequestQueue) -> TestSession<'a> {
+        fn session(&self) -> TestSession<'_> {
             Session::new(
                 &self.config,
                 &self.viewer,
                 &self.submitter,
                 &FixtureAttester,
                 &self.publisher,
-                &self.pusher,
-                queue,
             )
-        }
-
-        fn set_awaits_response(&self, awaits_response: bool) {
-            self.viewer.set_view_response_for_method(
-                method_names::AWAITS_RESPONSE,
-                Ok(observed(&awaits_response)),
-            );
         }
     }
 
     type TestSession<'a> =
         Session<'a, MockViewContract, MockChainState, FixtureAttester, RecordRegistrations>;
 
-    fn observed(value: &impl Serialize) -> ObservedState<Vec<u8>> {
+    fn observed(poll: &Poll) -> ObservedState<Vec<u8>> {
         ObservedState {
             observed_at: 1.into(),
-            value: serde_json::to_vec(value).unwrap(),
+            value: serde_json::to_vec(poll).unwrap(),
         }
     }
 
-    fn active(keys: &SignerKeys) -> Poll {
-        Poll::Active {
-            root_secret: keys::test_utils::encrypt_root_secret(keys, 5),
+    fn root_secret(keys: &SignerKeys) -> EncryptedRootSecret {
+        keys::test_utils::encrypt_root_secret(keys, 5)
+    }
+
+    /// Lets the contract ask the session for responses to these requests.
+    fn set_open_requests(fixture: &Fixture, session: &TestSession<'_>, ids: &[RequestId]) {
+        fixture.viewer.set_response(Ok(observed(&Poll::Active {
+            root_secret: root_secret(&session.keys.public_keys()),
             operator: OPERATOR.parse().unwrap(),
-        }
+            requests: ids.iter().copied().map(request).collect(),
+        })));
     }
 
-    fn block_with_request(delivery: Delivery) -> BlockUpdate {
-        block(1, vec![request(delivery).to_log()])
-    }
-
-    fn request(delivery: Delivery) -> SignatureRequest {
+    fn request(id: RequestId) -> SignatureRequest {
         SignatureRequest {
-            id: 7,
+            id,
             caller: "bridge.near".parse().unwrap(),
             path: "treasury".to_string(),
             scheme: SignatureScheme::BonsaiZcash,
             digests: vec![SignatureDigest::new([3; 32])],
-            delivery,
         }
+    }
+
+    /// The function calls that the session sent, and their nonces.
+    fn sent_calls(fixture: &Fixture) -> Vec<(u64, FunctionCallAction)> {
+        fixture
+            .submitter
+            .signed_transactions()
+            .into_iter()
+            .map(|signed| {
+                let [Action::FunctionCall(call)] = signed.transaction.actions() else {
+                    panic!("the transaction should be one function call");
+                };
+                (signed.transaction.nonce().nonce(), (**call).clone())
+            })
+            .collect()
+    }
+
+    fn responded_ids(fixture: &Fixture) -> Vec<RequestId> {
+        sent_calls(fixture)
+            .into_iter()
+            .map(|(_, call)| {
+                let (id, _): (RequestId, SignerResponse) = borsh::from_slice(&call.args).unwrap();
+                id
+            })
+            .collect()
     }
 
     #[tokio::test]
     async fn publish_registration__should_hand_the_contract_arguments_to_the_operator() {
         // Given
-        let server = MockServer::start_async().await;
-        let fixture = Fixture::new(&server, &Poll::Unauthorized);
-        let (_node, mut queue) = queue();
-        let session = fixture.session(&mut queue);
+        let fixture = Fixture::new(&Poll::Unauthorized);
+        let session = fixture.session();
 
         // When
         session.publish_registration().await.unwrap();
@@ -494,167 +415,99 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn step__should_deliver_an_authenticated_result_and_move_on() {
+    async fn step__should_respond_from_the_account_of_the_operator() {
         // Given
-        let received = Arc::new(Mutex::new(None));
-        let server = MockServer::start_async().await;
-        let record = received.clone();
-        server
-            .mock_async(|when, then| {
-                when.method(POST)
-                    .path("/signatures")
-                    .is_true(move |request| {
-                        let signature = request
-                            .headers()
-                            .get(IDENTITY_SIGNATURE_HEADER)
-                            .map(|value| value.as_bytes().to_vec());
-                        *record.lock().unwrap() = Some((request.body_vec(), signature));
-                        true
-                    });
-                then.status(200);
-            })
-            .await;
-        let fixture = Fixture::new(&server, &Poll::Unauthorized);
-        let (node, mut queue) = queue();
-        node.try_send(block_with_request(Delivery::Http)).unwrap();
-        let mut session = fixture.session(&mut queue);
-        let keys = session.keys.public_keys();
-        fixture.viewer.set_response(Ok(observed(&active(&keys))));
+        let fixture = Fixture::new(&Poll::Unauthorized);
+        let mut session = fixture.session();
+        set_open_requests(&fixture, &session, &[7]);
 
         // When
-        session.step().await.unwrap();
+        session.step().await;
 
         // Then
-        let (body, signature) = received.lock().unwrap().take().unwrap();
-        let signature = Signature::from_slice(&hex::decode(signature.unwrap()).unwrap()).unwrap();
-        VerifyingKey::from_bytes(keys.identity.as_bytes())
+        let signed = session
+            .keys
+            .decrypt_root_secret(&root_secret(&session.keys.public_keys()))
             .unwrap()
-            .verify_strict(&identity_signature_payload(&body), &signature)
+            .sign(&request(7))
             .unwrap();
-        let push: SignerPush = serde_json::from_slice(&body).unwrap();
+        let response = SignerResponse {
+            slot: 1,
+            public_key: signed.public_key,
+            signatures: signed.signatures,
+        };
+        let transactions = fixture.submitter.signed_transactions();
+        let [transaction] = transactions.as_slice() else {
+            panic!("the session should send one transaction");
+        };
+        let transaction = &transaction.transaction;
         assert_eq!(
-            (push.request_id, push.slot, push.identity_key),
-            (7, 1, keys.identity)
+            (
+                transaction.public_key().to_string(),
+                transaction.signer_id().as_str(),
+                transaction.receiver_id().as_str()
+            ),
+            (
+                String::from(&session.keys.public_keys().identity),
+                OPERATOR,
+                "governance.near"
+            )
         );
-        assert!(zpq_blake2_160::verify(
-            &push.public_key,
-            &[3; 32],
-            b"ZcashT",
-            &push.signatures[0].signature
-        ));
-        assert!(session.queue.take_next().is_none());
+        let [(_, call)] = sent_calls(&fixture).try_into().unwrap();
+        assert_eq!(
+            (call.method_name.as_str(), call.args),
+            (
+                method_names::RESPOND,
+                borsh::to_vec(&(7_u64, response)).unwrap()
+            )
+        );
     }
 
     #[rstest]
-    #[case::server_error(500)]
-    #[case::redirect(302)]
-    #[tokio::test]
-    async fn step__should_keep_a_request_that_the_endpoint_did_not_accept(#[case] status: u16) {
+    #[case::sent(Ok(()))]
+    #[case::not_sent(Err(MockError::RpcError))]
+    #[tokio::test(start_paused = true)]
+    async fn step__should_respond_again_only_after_the_retry_interval(
+        #[case] submission: Result<(), MockError>,
+    ) {
         // Given
-        let server = MockServer::start_async().await;
-        server
-            .mock_async(|when, then| {
-                when.method(POST);
-                then.status(status).header("location", server.url("/other"));
-            })
-            .await;
-        let fixture = Fixture::new(&server, &Poll::Unauthorized);
-        let (node, mut queue) = queue();
-        node.try_send(block_with_request(Delivery::Http)).unwrap();
-        let mut session = fixture.session(&mut queue);
-        fixture
-            .viewer
-            .set_response(Ok(observed(&active(&session.keys.public_keys()))));
+        let fixture = Fixture::with_submissions(&Poll::Unauthorized, submission);
+        let mut session = fixture.session();
+        set_open_requests(&fixture, &session, &[7, 8]);
 
         // When
-        session.step().await.unwrap();
-
-        // Then
-        time::pause();
-        time::advance(Duration::from_mins(1)).await;
-        assert_eq!(session.queue.take_next().unwrap().request().id, 7);
-    }
-
-    /// The keys of the root secret in [`active`], so tests can predict the signatures.
-    fn expected_response(session: &TestSession<'_>, root_secret: &Poll) -> SignerResponse {
-        let Poll::Active { root_secret, .. } = root_secret else {
-            panic!("the signer should be active");
-        };
-        let signed = session
-            .sign(root_secret, &request(Delivery::Contract))
-            .unwrap();
-        SignerResponse {
-            slot: 1,
-            public_key: signed.public_key,
-            signatures: vec![signed.signatures[0].signature.clone()],
+        for _ in 0..3 {
+            session.step().await;
         }
-    }
-
-    #[tokio::test]
-    async fn step__should_respond_to_the_contract_until_it_has_the_result() {
-        // Given
-        let server = MockServer::start_async().await;
-        let fixture = Fixture::new(&server, &Poll::Unauthorized);
-        fixture.set_awaits_response(true);
-        let (node, mut queue) = queue();
-        node.try_send(block_with_request(Delivery::Contract))
-            .unwrap();
-        let mut session = fixture.session(&mut queue);
-        let poll = active(&session.keys.public_keys());
-        fixture.viewer.set_response(Ok(observed(&poll)));
-
-        // When
-        session.step().await.unwrap();
-        time::pause();
-        time::advance(Duration::from_mins(1)).await;
-        session.step().await.unwrap();
-        fixture.set_awaits_response(false);
-        time::advance(Duration::from_mins(1)).await;
-        session.step().await.unwrap();
+        let before_the_interval = responded_ids(&fixture);
+        time::advance(RETRY_INTERVAL).await;
+        session.step().await;
 
         // Then
-        time::advance(Duration::from_mins(1)).await;
-        assert!(session.queue.take_next().is_none());
-        let expected_args = borsh::to_vec(&(7_u64, expected_response(&session, &poll))).unwrap();
-        let identity = String::from(&session.keys.public_keys().identity);
-        let transactions = fixture.submitter.signed_transactions();
-        let nonces: Vec<_> = transactions
-            .iter()
-            .map(|transaction| transaction.transaction.nonce().nonce())
+        assert_eq!(
+            (before_the_interval, responded_ids(&fixture)),
+            (vec![7, 8], vec![7, 8, 7])
+        );
+        let nonces: Vec<_> = sent_calls(&fixture)
+            .into_iter()
+            .map(|(nonce, _)| nonce)
             .collect();
-        assert_eq!(nonces, [1_000_000, 1_000_001]);
-        for transaction in transactions {
-            assert_eq!(
-                (
-                    transaction.transaction.public_key().to_string(),
-                    transaction.transaction.signer_id().as_str(),
-                    transaction.transaction.receiver_id().as_str()
-                ),
-                (identity.clone(), OPERATOR, "governance.near")
-            );
-            let [Action::FunctionCall(call)] = transaction.transaction.actions() else {
-                panic!("the transaction should be one function call");
-            };
-            assert_eq!(
-                (call.method_name.as_str(), &call.args),
-                (method_names::RESPOND, &expected_args)
-            );
-        }
+        assert_eq!(nonces, [1_000_000, 1_000_001, 1_000_002]);
     }
 
     #[tokio::test]
-    async fn step__should_drop_requests_from_before_a_pause() {
+    async fn step__should_forget_requests_that_are_no_longer_open() {
         // Given
-        let server = MockServer::start_async().await;
-        let fixture = Fixture::new(&server, &Poll::Paused);
-        let (node, mut queue) = queue();
-        node.try_send(block_with_request(Delivery::Http)).unwrap();
-        let mut session = fixture.session(&mut queue);
+        let fixture = Fixture::new(&Poll::Unauthorized);
+        let mut session = fixture.session();
+        set_open_requests(&fixture, &session, &[7]);
+        session.step().await;
 
         // When
-        session.step().await.unwrap();
+        set_open_requests(&fixture, &session, &[]);
+        session.step().await;
 
         // Then
-        assert!(session.queue.take_next().is_none());
+        assert_eq!(session.attempts, HashMap::new());
     }
 }

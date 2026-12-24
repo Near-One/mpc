@@ -49,8 +49,7 @@ pub const FOREIGN_TX_DOMAIN_AFTER_REGISTRATION_PORT_SEED: u16 = 31;
 pub const MAINNET_PROTOCOL_PORT_SEED: u16 = 32;
 pub const PQ_SIGNER_PORT_SEED: u16 = 33;
 pub const PQ_SIGNER_RECOVERY_PORT_SEED: u16 = 34;
-pub const PQ_SIGNER_ON_CHAIN_PORT_SEED: u16 = 35;
-pub const PQ_SIGNER_LARGEST_REQUEST_PORT_SEED: u16 = 36;
+pub const PQ_SIGNER_LARGEST_REQUEST_PORT_SEED: u16 = 35;
 
 /// Start a cluster, wait for Running state and, if a domain uses [`Protocol::CaitSith`], for
 /// triples to buffer.

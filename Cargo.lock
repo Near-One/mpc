@@ -3343,7 +3343,6 @@ name = "e2e-tests"
 version = "3.20.0"
 dependencies = [
  "anyhow",
- "axum",
  "backon",
  "base64 0.23.1",
  "blstrs",
@@ -9365,7 +9364,6 @@ dependencies = [
  "elliptic-curve 0.14.3",
  "hex",
  "hkdf",
- "httpmock",
  "launcher-interface",
  "mpc-attestation",
  "mpc-primitives",
@@ -9377,7 +9375,6 @@ dependencies = [
  "near-mpc-contract-interface",
  "pq-signer-interface",
  "rand 0.10.5",
- "reqwest 0.13.5",
  "rstest",
  "rustls",
  "serde",
@@ -9410,7 +9407,6 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "serde_with",
  "sha2 0.11.3",
 ]
 

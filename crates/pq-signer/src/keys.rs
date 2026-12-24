@@ -2,14 +2,13 @@
 
 use blstrs::{G1Projective, G2Projective, Scalar};
 use chain_gateway::transaction_sender::TransactionSigner;
-use ed25519_dalek::Signer as _;
 use elliptic_curve::{Field as _, Group as _};
 use hkdf::Hkdf;
 use near_account_id::AccountId;
 use near_mpc_contract_interface::types::{
     Bls12381G1PublicKey, Bls12381G2PublicKey, CKDAppPublicKeyPV, Ed25519PublicKey,
 };
-use pq_signer_interface::{DigestSignature, EncryptedRootSecret, SignatureRequest, SignerKeys};
+use pq_signer_interface::{EncryptedRootSecret, SignatureRequest, SignerKeys};
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use sha2::Sha256;
 use thiserror::Error;
@@ -51,10 +50,6 @@ impl SessionKeys {
         }
     }
 
-    pub fn sign_with_identity(&self, payload: &[u8]) -> [u8; 64] {
-        self.identity.sign(payload).to_bytes()
-    }
-
     /// Signs transactions of `account_id` with the identity key.
     pub fn transaction_signer(&self, account_id: AccountId) -> TransactionSigner {
         TransactionSigner::from_key(account_id, self.identity.clone())
@@ -87,12 +82,7 @@ impl RootSecret {
         let signatures = request
             .digests
             .iter()
-            .map(|digest| {
-                Ok(DigestSignature {
-                    digest: *digest,
-                    signature: key.sign_digest(digest)?,
-                })
-            })
+            .map(|digest| key.sign_digest(digest))
             .collect::<Result<_, _>>()?;
         Ok(SignedRequest {
             public_key: key.public_key(),
@@ -132,7 +122,8 @@ impl<'a> KeySeed<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedRequest {
     pub public_key: Vec<u8>,
-    pub signatures: Vec<DigestSignature>,
+    /// One per requested digest, in the same order.
+    pub signatures: Vec<Vec<u8>>,
 }
 
 #[cfg(test)]
@@ -155,7 +146,7 @@ pub(crate) mod test_utils {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use pq_signer_interface::{Delivery, SignatureDigest, SignatureScheme};
+    use pq_signer_interface::{SignatureDigest, SignatureScheme};
     use rstest::rstest;
 
     fn request() -> SignatureRequest {
@@ -165,7 +156,6 @@ mod tests {
             path: "treasury".to_string(),
             scheme: SignatureScheme::BonsaiZcash,
             digests: vec![],
-            delivery: Delivery::Http,
         }
     }
 
@@ -224,19 +214,13 @@ mod tests {
         let signed = RootSecret([1; 48]).sign(&request).unwrap();
 
         // Then
-        let valid_digests: Vec<_> = signed
-            .signatures
+        let valid: Vec<_> = digests
             .iter()
-            .filter(|signed_digest| {
-                zpq_blake2_160::verify(
-                    &signed.public_key,
-                    signed_digest.digest.as_ref(),
-                    b"ZcashT",
-                    &signed_digest.signature,
-                )
+            .zip(&signed.signatures)
+            .map(|(digest, signature)| {
+                zpq_blake2_160::verify(&signed.public_key, digest.as_ref(), b"ZcashT", signature)
             })
-            .map(|signed_digest| signed_digest.digest)
             .collect();
-        assert_eq!(valid_digests, digests);
+        assert_eq!((signed.signatures.len(), valid), (2, vec![true, true]));
     }
 }

@@ -180,7 +180,7 @@ impl PqGovernance {
         self.signers.insert(registration.slot, signers);
     }
 
-    /// Identity keys of the signers whose signatures are currently valid for the slot.
+    /// Identity keys of the signers that can currently respond for the slot.
     pub fn active_signers(&self, slot: SlotId) -> Vec<Ed25519PublicKey> {
         self.signers
             .get(&slot)
@@ -446,6 +446,7 @@ mod tests {
             Poll::Active {
                 root_secret: encrypted_root_secret(),
                 operator: OPERATOR.parse().unwrap(),
+                requests: vec![],
             }
         );
     }

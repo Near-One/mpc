@@ -5,7 +5,7 @@ use near_sdk::{
     CurveType, Gas, GasWeight, Promise, PromiseError, PromiseOrValue, YieldId, env, near, require,
 };
 use pq_signer_interface::{
-    Delivery, RequestId, SignatureDigest, SignatureScheme, SignerResponse, SlotId,
+    RequestId, SignatureDigest, SignatureRequest, SignatureScheme, SignerResponse, SlotId,
 };
 
 use crate::{PqGovernance, PqGovernanceExt};
@@ -24,8 +24,7 @@ const FAIL_ON_TIMEOUT_GAS: Gas = Gas::from_tgas(2);
 #[derive(Debug)]
 pub struct PendingRequest {
     yield_id: YieldId,
-    scheme: SignatureScheme,
-    digest_count: usize,
+    pub(crate) request: SignatureRequest,
     min_slots: usize,
     /// The slots whose responses are stored.
     responded: Vec<SlotId>,
@@ -33,12 +32,15 @@ pub struct PendingRequest {
 
 #[near]
 impl PqGovernance {
-    /// Signs the digests like [`request_signature`](Self::request_signature), but returns the
-    /// result to the caller: a borsh-encoded `Vec<SignerResponse>` with the first `min_slots`
-    /// slots that respond. A 2-of-3 multisig needs two of them.
+    /// Signs the digests with the caller's key for `path` and `scheme`. With no digests, signers
+    /// only return the public key.
     ///
-    /// Fails if too few slots respond within 200 blocks. The caller can then repeat the call, which
-    /// uses up the signing budget again.
+    /// Returns a borsh-encoded `Vec<SignerResponse>` with the first `min_slots` slots that respond.
+    /// A 2-of-3 multisig needs two of them.
+    ///
+    /// Fails if too few slots respond within 200 blocks. The caller can then repeat the call:
+    /// signing is deterministic, so the signatures are the same. Every call uses up the signing
+    /// budget, including a repeated one.
     ///
     /// The caller pays the gas for returning the signatures. For 40 Bonsai signatures of one slot,
     /// attach at least 100 Tgas.
@@ -55,7 +57,7 @@ impl PqGovernance {
             (1..=self.slot_operators.len()).contains(&min_slots),
             "min_slots must be between 1 and the number of slots"
         );
-        let request_id = self.announce_request(path, scheme, digests, Delivery::Contract);
+        let request = self.accept_request(path, scheme, digests);
 
         let result_bytes = scheme
             .signature_bytes()
@@ -69,14 +71,13 @@ impl PqGovernance {
             .and_then(|gas| gas.checked_add(RETURN_SIGNATURES_BASE_GAS))
             .expect("the gas for a result should fit in a u64");
 
-        let args = borsh::to_vec(&request_id).expect("a request id should serialize");
+        let args = borsh::to_vec(&request.id).expect("a request id should serialize");
         let (promise, yield_id) = Promise::new_yield(RETURN_SIGNATURES, args, gas, GasWeight(0));
         self.pending.insert(
-            request_id,
+            request.id,
             PendingRequest {
                 yield_id,
-                scheme,
-                digest_count,
+                request,
                 min_slots,
                 responded: Vec::new(),
             },
@@ -94,7 +95,9 @@ impl PqGovernance {
         let slot = response.slot;
         self.assert_signer(slot);
         require!(
-            self.awaits_response(request_id, slot),
+            self.pending
+                .get(&request_id)
+                .is_some_and(|pending| self.awaits_response(pending, slot)),
             "the request does not need a response from the slot"
         );
         let pending = self
@@ -102,11 +105,11 @@ impl PqGovernance {
             .get_mut(&request_id)
             .expect("the request should be pending");
         require!(
-            response.signatures.len() == pending.digest_count
+            response.signatures.len() == pending.request.digests.len()
                 && response
                     .signatures
                     .iter()
-                    .all(|signature| signature.len() == pending.scheme.signature_bytes()),
+                    .all(|signature| signature.len() == pending.request.scheme.signature_bytes()),
             "the response does not match the request"
         );
 
@@ -157,16 +160,15 @@ impl PqGovernance {
     pub fn fail_on_timeout() {
         env::panic_str("too few signers responded in time");
     }
-
-    /// Whether the slot should still respond to a [`sign`](Self::sign) request.
-    pub fn awaits_response(&self, request_id: RequestId, slot: SlotId) -> bool {
-        self.pending.get(&request_id).is_some_and(|pending| {
-            pending.responded.len() < pending.min_slots && !pending.responded.contains(&slot)
-        })
-    }
 }
 
 impl PqGovernance {
+    pub(crate) fn awaits_response(&self, pending: &PendingRequest, slot: SlotId) -> bool {
+        pending.request.id >= self.first_valid_request_id
+            && pending.responded.len() < pending.min_slots
+            && !pending.responded.contains(&slot)
+    }
+
     fn assert_signer(&self, slot: SlotId) {
         let key = env::signer_account_pk();
         let is_signer = key.curve_type() == CurveType::ED25519
@@ -189,8 +191,7 @@ mod tests {
             contract_with_signer, registration, signer_identity, store_registration,
         },
     };
-    use near_sdk::test_utils;
-    use pq_signer_interface::SignatureRequest;
+    use pq_signer_interface::Poll;
     use rstest::rstest;
 
     const OTHER_SLOT: SlotId = 1;
@@ -241,11 +242,20 @@ mod tests {
         }
     }
 
-    fn awaited_slots(contract: &PqGovernance, request_id: RequestId) -> Vec<SlotId> {
-        [SLOT, OTHER_SLOT]
-            .into_iter()
-            .filter(|slot| contract.awaits_response(request_id, *slot))
-            .collect()
+    fn polled_requests(contract: &PqGovernance, slot: SlotId) -> Vec<SignatureRequest> {
+        let Poll::Active { requests, .. } = contract.poll(slot, signer_identity()) else {
+            panic!("the signer should be active");
+        };
+        requests
+    }
+
+    fn polled_ids(contract: &PqGovernance) -> [Vec<RequestId>; 2] {
+        [SLOT, OTHER_SLOT].map(|slot| {
+            polled_requests(contract, slot)
+                .into_iter()
+                .map(|request| request.id)
+                .collect()
+        })
     }
 
     fn assert_nothing_stored(contract: &PqGovernance, request_id: RequestId) {
@@ -256,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn sign__should_ask_signers_to_respond_to_the_contract() {
+    fn sign__should_hand_the_request_to_every_slot() {
         // Given
         let mut contract = contract_with_two_slots();
 
@@ -264,16 +274,17 @@ mod tests {
         let id = sign(&mut contract, 1);
 
         // Then
-        let logged = SignatureRequest {
+        let expected = vec![SignatureRequest {
             id,
             caller: OPERATOR.parse().unwrap(),
             path: PATH.to_string(),
             scheme: SCHEME,
             digests: digests(),
-            delivery: Delivery::Contract,
-        };
-        assert_eq!(test_utils::get_logs(), vec![logged.to_log()]);
-        assert_eq!(awaited_slots(&contract, id), [SLOT, OTHER_SLOT]);
+        }];
+        assert_eq!(
+            [SLOT, OTHER_SLOT].map(|slot| polled_requests(&contract, slot)),
+            [expected.clone(), expected]
+        );
         assert_eq!(
             contract.signatures_used(OPERATOR.parse().unwrap(), PATH.to_string(), SCHEME),
             2
@@ -360,11 +371,11 @@ mod tests {
     }
 
     #[rstest]
-    #[case::one_slot(1, vec![])]
-    #[case::two_slots(2, vec![OTHER_SLOT])]
-    fn awaits_response__should_end_once_enough_slots_have_responded(
+    #[case::one_slot(1, [vec![], vec![]])]
+    #[case::two_slots(2, [vec![], vec![0]])]
+    fn poll__should_skip_requests_that_do_not_need_the_slot(
         #[case] min_slots: SlotId,
-        #[case] expected: Vec<SlotId>,
+        #[case] expected: [Vec<RequestId>; 2],
     ) {
         // Given
         let mut contract = contract_with_two_slots();
@@ -374,7 +385,53 @@ mod tests {
         contract.respond(id, response(SLOT));
 
         // Then
-        assert_eq!(awaited_slots(&contract, id), expected);
+        assert_eq!(polled_ids(&contract), expected);
+    }
+
+    #[test]
+    fn poll__should_return_a_limited_number_of_requests() {
+        // Given
+        let mut contract = contract_with_two_slots();
+
+        // When
+        for _ in 0..17 {
+            sign(&mut contract, 1);
+        }
+
+        // Then
+        let first: Vec<_> = (0..16).collect();
+        assert_eq!(polled_ids(&contract), [first.clone(), first]);
+    }
+
+    /// A contract with one request from before a pause and one from after it.
+    fn contract_after_a_pause() -> (PqGovernance, [RequestId; 2]) {
+        let mut contract = contract_with_two_slots();
+        let before = sign(&mut contract, 1);
+        call_as(OWNER, NOW_SECONDS);
+        contract.pause();
+        contract.unpause();
+        call_as_signer();
+        let after = sign(&mut contract, 1);
+        (contract, [before, after])
+    }
+
+    #[test]
+    fn poll__should_skip_requests_from_before_a_pause() {
+        // When
+        let (contract, [_, after]) = contract_after_a_pause();
+
+        // Then
+        assert_eq!(polled_ids(&contract), [vec![after], vec![after]]);
+    }
+
+    #[test]
+    #[should_panic(expected = "the request does not need a response from the slot")]
+    fn respond__should_reject_a_request_from_before_a_pause() {
+        // Given
+        let (mut contract, [before, _]) = contract_after_a_pause();
+
+        // When
+        contract.respond(before, response(SLOT));
     }
 
     #[rstest]
@@ -396,13 +453,13 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "the request does not need a response from the slot")]
-    fn respond__should_reject_requests_with_http_delivery() {
+    fn respond__should_reject_an_unknown_request() {
         // Given
         let mut contract = contract_with_two_slots();
-        let id = contract.request_signature(PATH.to_string(), SCHEME, digests());
+        let id = sign(&mut contract, 1);
 
         // When
-        contract.respond(id, response(SLOT));
+        contract.respond(id + 1, response(SLOT));
     }
 
     #[rstest]
