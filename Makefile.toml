@@ -216,6 +216,21 @@ args = [
   "--locked",
 ]
 
+[tasks.build-pq-governance-contract-optimized]
+description = "Build the pq-governance-contract WASM used by the E2E tests"
+condition = { env_not_set = ["E2E_SKIP_BUILD"] }
+command = "cargo"
+args = [
+  "near",
+  "build",
+  "non-reproducible-wasm",
+  "--no-abi",
+  "--profile=release-contract",
+  "--manifest-path",
+  "crates/pq-governance-contract/Cargo.toml",
+  "--locked",
+]
+
 [tasks.build-test-parallel-contract-optimized]
 description = "Build the test-parallel-contract WASM used by the E2E tests"
 condition = { env_not_set = ["E2E_SKIP_BUILD"] }
@@ -255,6 +270,7 @@ dependencies = [
   "build-mpc-contract-optimized",
   "build-tee-verifier-optimized",
   "build-test-parallel-contract-optimized",
+  "build-pq-governance-contract-optimized",
   "build-backup-cli",
 ]
 command = "cargo"
@@ -272,6 +288,7 @@ args = [
 ]
 
 [tasks._run-e2e-logic.env]
+PQ_GOVERNANCE_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/pq_governance_contract/pq_governance_contract.wasm"
 MPC_CONTRACT_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/mpc_contract/mpc_contract.wasm"
 MPC_PARALLEL_CONTRACT_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/test_parallel_contract/test_parallel_contract.wasm"
 MPC_TEE_VERIFIER_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/tee_verifier/tee_verifier.wasm"

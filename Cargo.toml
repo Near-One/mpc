@@ -33,6 +33,9 @@ members = [
     "crates/node",
     "crates/node-config",
     "crates/node-types",
+    "crates/pq-governance-contract",
+    "crates/pq-signer",
+    "crates/pq-signer-interface",
     "crates/primitives",
     "crates/proposal-generator",
     "crates/tee-authority",
@@ -85,7 +88,10 @@ near-mpc-crypto-types = { path = "crates/near-mpc-crypto-types", version = "0.0.
 near-mpc-sdk = { path = "crates/near-mpc-sdk", version = "0.0.1" }
 near-mpc-signature-verifier = { path = "crates/near-mpc-signature-verifier", version = "0.0.1" }
 node-types = { path = "crates/node-types" }
+pq-signer = { path = "crates/pq-signer" }
+pq-signer-interface = { path = "crates/pq-signer-interface" }
 tee-authority = { path = "crates/tee-authority" }
+tee-launcher = { path = "crates/tee-launcher" }
 tee-verifier-conversions = { path = "crates/tee-verifier-conversions" }
 tee-verifier-interface = { path = "crates/tee-verifier-interface" }
 test-port-allocator = { path = "crates/test-port-allocator" }
@@ -221,6 +227,7 @@ rustls = { version = "0.23.39", default-features = false, features = [
     "ring",
     "std",
 ] }
+sapling-crypto = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_repr = "0.1.20"
@@ -261,12 +268,19 @@ tracing-subscriber = { version = "0.3.23", features = [
 ] }
 tracing-test = "0.2.6"
 url = "2"
+wat = "1"
 wycheproof = { version = "0.7", default-features = false, features = [
     "ecdsa",
     "eddsa",
 ] }
 x509-parser = "0.18.1"
+zcash_primitives = { version = "0.32.1", features = ["transparent-inputs"] }
+zcash_protocol = "0.12.1"
+zcash_script = "0.7.1"
+zcash_transparent = { version = "0.13.1", features = ["pq-verification", "transparent-inputs"] }
 zeroize = { version = "1.8.2", features = ["zeroize_derive"] }
+# Pinned exactly: another revision derives different keys from the same secret.
+zpq-blake2-160 = "=0.4.0"
 zstd = "0.14.0"
 
 # NEAR CORE DEPENDENCIES:

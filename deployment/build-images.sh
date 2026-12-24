@@ -2,12 +2,12 @@
 # Script to reproducibly build the docker images for the node and launcher
 #
 # Requirements: docker, docker-buildx, git, find, touch, podman
-# Extra requirements if using --node or --rust-launcher: repro-env
+# Extra requirements if using --node, --rust-launcher or --pq-signer: repro-env
 # Extra requirements if using --push: skopeo, docker must be logged in to registry
 #
 # Usage:
-#   ./deployment/build-images.sh [--node] [--rust-launcher] [--push]
-# If no image flags are used, all images are built
+#   ./deployment/build-images.sh [--node] [--rust-launcher] [--pq-signer] [--push]
+# If no image flags are used, the node and launcher images are built
 # Manifest digests are always computed and printed (via a pinned skopeo image)
 
 
@@ -15,6 +15,7 @@ set -euo pipefail
 
 USE_RUST_LAUNCHER=false
 USE_NODE=false
+USE_PQ_SIGNER=false
 USE_PUSH=false
 
 for arg in "$@"
@@ -26,18 +27,21 @@ do
     --rust-launcher)
       USE_RUST_LAUNCHER=true
       ;;
+    --pq-signer)
+      USE_PQ_SIGNER=true
+      ;;
     --push)
       USE_PUSH=true
       ;;
     *)
       echo "Unknown parameter: $arg"
-      echo "Usage: $0 [--node] [--rust-launcher] [--push]"
+      echo "Usage: $0 [--node] [--rust-launcher] [--pq-signer] [--push]"
       exit 1
       ;;
   esac
 done
 
-if ! $USE_RUST_LAUNCHER && ! $USE_NODE; then
+if ! $USE_RUST_LAUNCHER && ! $USE_NODE && ! $USE_PQ_SIGNER; then
     USE_RUST_LAUNCHER=true
     USE_NODE=true
 fi
@@ -57,7 +61,7 @@ require_cmds() {
 
 require_cmds docker git find touch podman
 
-if $USE_NODE || $USE_RUST_LAUNCHER; then
+if $USE_NODE || $USE_RUST_LAUNCHER || $USE_PQ_SIGNER; then
     require_cmds repro-env
 fi
 
@@ -79,6 +83,9 @@ DOCKERFILE_NODE=deployment/Dockerfile-node
 
 DOCKERFILE_RUST_LAUNCHER=deployment/Dockerfile-rust-launcher
 : "${RUST_LAUNCHER_IMAGE_NAME:=mpc-rust-launcher}"
+
+DOCKERFILE_PQ_SIGNER=deployment/Dockerfile-pq-signer
+: "${PQ_SIGNER_IMAGE_NAME:=pq-signer}"
 
 
 SOURCE_DATE_EPOCH=0
@@ -208,6 +215,28 @@ if $USE_NODE; then
     node_manifest_digest="$(manifest_digest_from_dir "$node_skopeo_dir")"
 fi
 
+if $USE_PQ_SIGNER; then
+    # The same pins as for the node above, since both embed nearcore
+    SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH \
+    JEMALLOC_SYS_WITH_LG_VADDR=48 \
+    JEMALLOC_SYS_WITH_LG_PAGE=12 \
+    JEMALLOC_SYS_WITH_LG_HUGEPAGE=21 \
+    GIT_CEILING_DIRECTORIES=/build/target \
+    repro-env build \
+      --env SOURCE_DATE_EPOCH \
+      --env JEMALLOC_SYS_WITH_LG_VADDR \
+      --env JEMALLOC_SYS_WITH_LG_PAGE \
+      --env JEMALLOC_SYS_WITH_LG_HUGEPAGE \
+      --env GIT_CEILING_DIRECTORIES \
+      -- cargo build -p pq-signer --profile reproducible --locked
+    pq_signer_binary_hash=$(sha256sum target/reproducible/pq-signer | cut -d' ' -f1)
+
+    pq_signer_tar="$(mktemp --suffix=.tar)"
+    build_reproducible_image "$PQ_SIGNER_IMAGE_NAME" "$DOCKERFILE_PQ_SIGNER" "$pq_signer_tar"
+    pq_signer_skopeo_dir="$(skopeo_compress "$pq_signer_tar")"
+    pq_signer_manifest_digest="$(manifest_digest_from_dir "$pq_signer_skopeo_dir")"
+fi
+
 if $USE_PUSH; then
     # This assumes that docker is logged-in dockerhub registry with nearone user
 
@@ -232,6 +261,10 @@ if $USE_PUSH; then
     if $USE_RUST_LAUNCHER; then
         skopeo copy --preserve-digests "dir:$rust_launcher_skopeo_dir" "docker://docker.io/nearone/$RUST_LAUNCHER_IMAGE_NAME:$image_tag"
     fi
+
+    if $USE_PQ_SIGNER; then
+        skopeo copy --preserve-digests "dir:$pq_signer_skopeo_dir" "docker://docker.io/nearone/$PQ_SIGNER_IMAGE_NAME:$image_tag"
+    fi
 fi
 
 echo "commit hash: $GIT_COMMIT_HASH"
@@ -243,4 +276,8 @@ fi
 if $USE_RUST_LAUNCHER; then
     echo "rust launcher binary hash: $rust_launcher_binary_hash"
     echo "rust launcher manifest digest: $rust_launcher_manifest_digest"
+fi
+if $USE_PQ_SIGNER; then
+    echo "pq signer binary hash: $pq_signer_binary_hash"
+    echo "pq signer manifest digest: $pq_signer_manifest_digest"
 fi
