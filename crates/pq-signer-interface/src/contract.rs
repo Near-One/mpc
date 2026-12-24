@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use borsh::{BorshDeserialize, BorshSerialize};
 use mpc_primitives::{
     define_hash,
@@ -49,8 +51,8 @@ pub struct InitArgs {
     pub owner: AccountId,
     /// The contracts that may request signatures. Each one has its own keys.
     pub requesters: Vec<AccountId>,
-    /// The account that may start signers for each slot, indexed by [`SlotId`].
-    pub slot_operators: Vec<AccountId>,
+    /// Indexed by [`SlotId`].
+    pub slots: Vec<NewSlot>,
     pub mpc_contract: AccountId,
     pub ckd_domain_id: DomainId,
     pub tee_verifier: AccountId,
@@ -58,6 +60,18 @@ pub struct InitArgs {
     pub genesis_hash: GenesisHash,
     /// Time between approving an image and its first use.
     pub image_approval_delay_seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(schemars::JsonSchema)
+)]
+pub struct NewSlot {
+    /// The account that may start signers for the slot.
+    pub operator: AccountId,
+    /// The schemes that the slot can sign with.
+    pub schemes: BTreeSet<SignatureScheme>,
 }
 
 /// A signer image, together with the launcher and platform it must run on.

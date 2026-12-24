@@ -1,6 +1,8 @@
 mod signer_node;
 mod zcash;
 
+use std::collections::BTreeSet;
+
 use e2e_tests::{MpcCluster, NearBlockchain};
 use ed25519_dalek::SigningKey;
 use mpc_attestation::attestation::DstackAttestation;
@@ -12,8 +14,8 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainId, DomainPurpose, Ed25519PublicKey, Protocol, ReconstructionThreshold,
 };
 use pq_signer_interface::{
-    ImageApproval, InitArgs, MAX_DIGESTS_PER_REQUEST, SignatureDigest, SignatureScheme, SignerKeys,
-    SignerResponse, SlotId, method_names,
+    ImageApproval, InitArgs, MAX_DIGESTS_PER_REQUEST, NewSlot, SignatureDigest, SignatureScheme,
+    SignerKeys, SignerResponse, SlotId, method_names,
 };
 use serde_json::json;
 use test_utils::attestation;
@@ -198,6 +200,7 @@ impl Bridge {
             operator,
             cluster,
         };
+        let schemes = BTreeSet::from([SignatureScheme::BonsaiZcash]);
         let _ = bridge
             .call(
                 &bridge.dao,
@@ -205,7 +208,7 @@ impl Bridge {
                 &json!({ "args": InitArgs {
                     owner: bridge.dao.id.clone(),
                     requesters: vec![bridge.requester.id.clone()],
-                    slot_operators: vec![bridge.operator.id.clone(); 3],
+                    slots: vec![NewSlot { operator: bridge.operator.id.clone(), schemes: schemes.clone() }; 3],
                     mpc_contract: bridge.cluster.contract_id().clone(),
                     ckd_domain_id: CKD_DOMAIN,
                     tee_verifier,
@@ -218,7 +221,7 @@ impl Bridge {
             .call(
                 &bridge.dao,
                 "approve_image",
-                &json!({ "approval": fixture_image() }),
+                &json!({ "approval": fixture_image(), "schemes": schemes }),
             )
             .await;
         bridge

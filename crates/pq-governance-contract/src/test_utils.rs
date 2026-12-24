@@ -1,10 +1,14 @@
+use std::collections::BTreeSet;
+
 use mpc_primitives::hash::GenesisHash;
 use near_mpc_contract_interface::types::{
     Bls12381G1PublicKey, Bls12381G2PublicKey, CKDAppPublicKeyPV, CKDResponse, DomainId,
     Ed25519PublicKey,
 };
 use near_sdk::{CurveType, Gas, PublicKey, test_utils::VMContextBuilder, testing_env};
-use pq_signer_interface::{EncryptedRootSecret, ImageApproval, InitArgs, SignerKeys, SlotId};
+use pq_signer_interface::{
+    EncryptedRootSecret, ImageApproval, InitArgs, NewSlot, SignatureScheme, SignerKeys, SlotId,
+};
 use test_utils::attestation;
 
 use crate::{PqGovernance, registration::Registration};
@@ -40,10 +44,12 @@ pub fn contract() -> PqGovernance {
     PqGovernance::init(InitArgs {
         owner: OWNER.parse().unwrap(),
         requesters: vec![BRIDGE.parse().unwrap()],
-        slot_operators: vec![
-            OPERATOR.parse().unwrap(),
-            "second-operator.near".parse().unwrap(),
-        ],
+        slots: [OPERATOR, "second-operator.near"]
+            .map(|operator| NewSlot {
+                operator: operator.parse().unwrap(),
+                schemes: schemes(),
+            })
+            .to_vec(),
         mpc_contract: "v1.signer".parse().unwrap(),
         ckd_domain_id: DomainId(2),
         tee_verifier: "tee-verifier.near".parse().unwrap(),
@@ -52,11 +58,16 @@ pub fn contract() -> PqGovernance {
     })
 }
 
+/// The schemes of all slots and images. Lacks [`SignatureScheme::BonsaiZcashHighVolume`].
+pub fn schemes() -> BTreeSet<SignatureScheme> {
+    BTreeSet::from([SignatureScheme::BonsaiZcash])
+}
+
 /// The image is usable from [`NOW_SECONDS`].
 pub fn contract_with_image() -> PqGovernance {
     let mut contract = contract();
     call_as(OWNER, NOW_SECONDS - APPROVAL_DELAY_SECONDS);
-    contract.approve_image(image_approval());
+    contract.approve_image(image_approval(), schemes());
     call_as(OWNER, NOW_SECONDS);
     contract
 }

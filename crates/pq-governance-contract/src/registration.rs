@@ -209,7 +209,7 @@ impl PqGovernance {
     fn is_active(&self, slot: SlotId, signer: &RegisteredSigner) -> bool {
         now_seconds() < signer.expires_at_seconds
             && self.is_operator(slot, &signer.operator)
-            && self.usable_images().any(|image| *image == signer.image)
+            && self.usable_images(slot).any(|image| *image == signer.image)
     }
 
     /// Returns the approved image that the signer runs, and when its attestation expires.
@@ -228,7 +228,7 @@ impl PqGovernance {
         );
         let report_data = ReportDataV1::new(*registration.keys.identity.as_bytes(), binding);
 
-        let images: Vec<_> = self.usable_images().collect();
+        let images: Vec<_> = self.usable_images(registration.slot).collect();
         let image_hashes: Vec<_> = images.iter().map(|image| image.image_hash).collect();
         let compose_hashes: Vec<_> = images
             .iter()
@@ -286,12 +286,14 @@ fn measurements(image: &ImageApproval) -> ExpectedMeasurements {
 mod tests {
     use super::*;
     use crate::test_utils::{
-        CONTRACT, NOW_SECONDS, OPERATOR, OWNER, SLOT, call_as, contract, contract_with_image,
-        encrypted_root_secret, image_approval, registration, signer_identity, store_signer,
+        APPROVAL_DELAY_SECONDS, CONTRACT, NOW_SECONDS, OPERATOR, OWNER, SLOT, call_as, contract,
+        contract_with_image, encrypted_root_secret, image_approval, registration, schemes,
+        signer_identity, store_signer,
     };
     use mpc_primitives::hash::GenesisHash;
-    use pq_signer_interface::Poll;
+    use pq_signer_interface::{Poll, SignatureScheme};
     use rstest::rstest;
+    use std::collections::BTreeSet;
     use tee_verifier_interface::Report;
     use test_utils::attestation;
 
@@ -394,19 +396,38 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "invalid attestation")]
+    fn check_report__should_reject_an_image_that_lacks_a_scheme_of_the_slot() {
+        // Given
+        let mut contract = contract_with_image();
+        contract.add_slot_schemes(SLOT, [SignatureScheme::BonsaiZcashHighVolume].into());
+        let registration = registration(1);
+        let report = report_for(&registration, CONTRACT, GenesisHash::MAINNET);
+
+        // When
+        check(&contract, &registration, &report);
+    }
+
+    #[test]
     #[should_panic(expected = "the attestation mixes values of several images")]
     fn check_report__should_reject_a_mix_of_two_approvals() {
         // Given
         let mut contract = contract();
         call_as(OWNER, 0);
-        contract.approve_image(ImageApproval {
-            launcher_compose_hash: [9; 32].into(),
-            ..image_approval()
-        });
-        contract.approve_image(ImageApproval {
-            image_hash: [9; 32].into(),
-            ..image_approval()
-        });
+        contract.approve_image(
+            ImageApproval {
+                launcher_compose_hash: [9; 32].into(),
+                ..image_approval()
+            },
+            schemes(),
+        );
+        contract.approve_image(
+            ImageApproval {
+                image_hash: [9; 32].into(),
+                ..image_approval()
+            },
+            schemes(),
+        );
         call_as(OWNER, NOW_SECONDS);
         let registration = registration(1);
         let report = report_for(&registration, CONTRACT, GenesisHash::MAINNET);
@@ -466,9 +487,30 @@ mod tests {
         assert_eq!(contract.active_signers(SLOT), expected);
     }
 
+    #[test]
+    fn poll__should_keep_a_signer_whose_image_is_approved_for_a_new_scheme() {
+        // Given
+        let mut contract = contract_with_image();
+        store_signer(&mut contract, 1, NOW_SECONDS + 1);
+        let more_schemes = BTreeSet::from([
+            SignatureScheme::BonsaiZcash,
+            SignatureScheme::BonsaiZcashHighVolume,
+        ]);
+        call_as(OWNER, NOW_SECONDS - APPROVAL_DELAY_SECONDS);
+        contract.approve_image(image_approval(), more_schemes.clone());
+        call_as(OWNER, NOW_SECONDS);
+
+        // When
+        contract.add_slot_schemes(SLOT, more_schemes);
+
+        // Then
+        assert_eq!(contract.active_signers(SLOT), vec![signer_identity()]);
+    }
+
     #[rstest]
     #[case::image_revoked(|c: &mut PqGovernance| c.revoke_image(image_approval().image_hash))]
     #[case::operator_replaced(|c: &mut PqGovernance| c.set_slot_operator(SLOT, "new.near".parse().unwrap()))]
+    #[case::scheme_that_the_image_lacks(|c: &mut PqGovernance| c.add_slot_schemes(SLOT, [SignatureScheme::BonsaiZcashHighVolume].into()))]
     #[case::attestation_expired(|_: &mut PqGovernance| call_as(OWNER, NOW_SECONDS + 1))]
     fn poll__should_cut_off_a_signer(#[case] change: fn(&mut PqGovernance)) {
         // Given

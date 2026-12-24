@@ -35,6 +35,8 @@ for attestation collateral.
    - `launcher_compose_hash`: the SHA-256 of the compose file that the deploy script renders and
      prints. It must be the exact file, including the final newline
    - the measurements of the dstack OS image, which are the same as for MPC nodes
+   - `schemes`: the signature schemes that the image may be used for. It only runs in slots that have
+     no other schemes
 3. **Configure the slot.** Fill in [`user-config.toml`](user-config.toml) and
    [`deploy.env`](deploy.env).
 4. **Deploy:**

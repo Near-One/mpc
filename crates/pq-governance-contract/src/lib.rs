@@ -10,13 +10,17 @@ mod registration;
 mod requests;
 mod responses;
 
+use std::collections::BTreeSet;
+
 use mpc_primitives::hash::{GenesisHash, NodeImageHash};
 use near_mpc_contract_interface::types::DomainId;
 use near_sdk::{
     AccountId, BorshStorageKey, PanicOnDefault, env, near, require,
     store::{IterableMap, LookupMap},
 };
-use pq_signer_interface::{ImageApproval, InitArgs, RequestId, SignerResponse, SlotId};
+use pq_signer_interface::{
+    ImageApproval, InitArgs, NewSlot, RequestId, SignatureScheme, SignerResponse, SlotId,
+};
 
 use crate::{registration::RegisteredSigner, requests::KeyId, responses::PendingRequest};
 
@@ -51,13 +55,16 @@ pub struct PqGovernance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
     pub(crate) operator: AccountId,
+    /// Never removed, because the keys of a scheme may hold funds.
+    pub(crate) schemes: BTreeSet<SignatureScheme>,
     pub(crate) paused: bool,
 }
 
-#[near(serializers = [borsh])]
-#[derive(Debug)]
-struct ApprovedImage {
+#[near(serializers = [borsh, json])]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedImage {
     approval: ImageApproval,
+    schemes: BTreeSet<SignatureScheme>,
     usable_from_seconds: u64,
 }
 
@@ -93,17 +100,21 @@ impl PqGovernance {
             pending: IterableMap::new(StorageKey::Pending),
             responses: LookupMap::new(StorageKey::Responses),
         };
-        for operator in args.slot_operators {
-            contract.push_slot(operator);
+        for slot in args.slots {
+            contract.push_slot(slot);
         }
         contract
     }
 
-    /// Signers can use the image once the approval delay has passed.
-    pub fn approve_image(&mut self, approval: ImageApproval) {
+    /// Signers can use the image once the approval delay has passed, but only in slots that have no
+    /// other schemes than `schemes`. To allow more schemes later, approve the image again.
+    pub fn approve_image(&mut self, approval: ImageApproval, schemes: BTreeSet<SignatureScheme>) {
         self.assert_owner();
         require!(
-            !self.images.iter().any(|image| image.approval == approval),
+            !self
+                .images
+                .iter()
+                .any(|image| image.approval == approval && image.schemes == schemes),
             "the image is already approved"
         );
         let usable_from_seconds = now_seconds()
@@ -111,6 +122,7 @@ impl PqGovernance {
             .expect("the approval delay should not overflow a timestamp");
         self.images.push(ApprovedImage {
             approval,
+            schemes,
             usable_from_seconds,
         });
     }
@@ -123,9 +135,16 @@ impl PqGovernance {
     }
 
     /// Existing slots and their keys stay the same.
-    pub fn add_slot(&mut self, operator: AccountId) -> SlotId {
+    pub fn add_slot(&mut self, operator: AccountId, schemes: BTreeSet<SignatureScheme>) -> SlotId {
         self.assert_owner();
-        self.push_slot(operator)
+        self.push_slot(NewSlot { operator, schemes })
+    }
+
+    /// Signers of the slot stop if their image is not approved for the new schemes. To avoid that,
+    /// first replace them with signers whose image is.
+    pub fn add_slot_schemes(&mut self, slot: SlotId, schemes: BTreeSet<SignatureScheme>) {
+        self.assert_owner();
+        self.slot_mut(slot).schemes.extend(schemes);
     }
 
     /// Stops requests to the slot and responses from it. Its key does not change, so it can sign
@@ -204,8 +223,8 @@ impl PqGovernance {
     }
 
     /// Includes images whose approval delay has not passed yet.
-    pub fn approved_images(&self) -> Vec<&ImageApproval> {
-        self.images.iter().map(|image| &image.approval).collect()
+    pub fn approved_images(&self) -> &[ApprovedImage] {
+        &self.images
     }
 }
 
@@ -217,10 +236,12 @@ impl PqGovernance {
         );
     }
 
-    fn push_slot(&mut self, operator: AccountId) -> SlotId {
+    fn push_slot(&mut self, NewSlot { operator, schemes }: NewSlot) -> SlotId {
+        require!(!schemes.is_empty(), "a slot needs at least one scheme");
         let slot = SlotId::try_from(self.slots.len()).expect("there should be at most 256 slots");
         self.slots.push(Slot {
             operator,
+            schemes,
             paused: false,
         });
         slot
@@ -247,11 +268,16 @@ impl PqGovernance {
             .is_some_and(|slot| slot.operator == *account)
     }
 
-    fn usable_images(&self) -> impl Iterator<Item = &ImageApproval> {
+    /// The images that may run in the slot.
+    fn usable_images(&self, slot: SlotId) -> impl Iterator<Item = &ImageApproval> {
         let now = now_seconds();
+        let slot = self.slots.get(usize::from(slot));
         self.images
             .iter()
-            .filter(move |image| image.usable_from_seconds <= now)
+            .filter(move |image| {
+                image.usable_from_seconds <= now
+                    && slot.is_some_and(|slot| slot.schemes.is_subset(&image.schemes))
+            })
             .map(|image| &image.approval)
     }
 }
@@ -268,16 +294,17 @@ mod test_utils;
 mod tests {
     use super::*;
     use crate::test_utils::{
-        APPROVAL_DELAY_SECONDS, NOW_SECONDS, OPERATOR, OWNER, call_as, contract,
-        contract_with_image, image_approval,
+        APPROVAL_DELAY_SECONDS, NOW_SECONDS, OPERATOR, OWNER, SLOT, call_as, contract,
+        contract_with_image, image_approval, schemes,
     };
     use rstest::rstest;
 
     #[rstest]
-    #[case::approve_image(|c: &mut PqGovernance| c.approve_image(image_approval()))]
+    #[case::approve_image(|c: &mut PqGovernance| c.approve_image(image_approval(), schemes()))]
     #[case::revoke_image(|c: &mut PqGovernance| c.revoke_image(image_approval().image_hash))]
     #[case::set_slot_operator(|c: &mut PqGovernance| c.set_slot_operator(0, OPERATOR.parse().unwrap()))]
-    #[case::add_slot(|c: &mut PqGovernance| { c.add_slot(OPERATOR.parse().unwrap()); })]
+    #[case::add_slot(|c: &mut PqGovernance| { c.add_slot(OPERATOR.parse().unwrap(), schemes()); })]
+    #[case::add_slot_schemes(|c: &mut PqGovernance| c.add_slot_schemes(0, schemes()))]
     #[case::pause_slot(|c: &mut PqGovernance| c.pause_slot(0))]
     #[case::unpause_slot(|c: &mut PqGovernance| c.unpause_slot(0))]
     #[case::add_requester(|c: &mut PqGovernance| c.add_requester(OPERATOR.parse().unwrap()))]
@@ -300,13 +327,13 @@ mod tests {
         // Given
         let mut contract = contract();
         call_as(OWNER, NOW_SECONDS);
-        contract.approve_image(image_approval());
+        contract.approve_image(image_approval(), schemes());
 
         // When
         call_as(OWNER, NOW_SECONDS + APPROVAL_DELAY_SECONDS - 1);
-        let before: Vec<_> = contract.usable_images().cloned().collect();
+        let before: Vec<_> = contract.usable_images(SLOT).cloned().collect();
         call_as(OWNER, NOW_SECONDS + APPROVAL_DELAY_SECONDS);
-        let after: Vec<_> = contract.usable_images().cloned().collect();
+        let after: Vec<_> = contract.usable_images(SLOT).cloned().collect();
 
         // Then
         assert_eq!((before, after), (vec![], vec![image_approval()]));
@@ -322,7 +349,7 @@ mod tests {
         contract.revoke_image(image_approval().image_hash);
 
         // Then
-        assert_eq!(contract.approved_images(), Vec::<&ImageApproval>::new());
+        assert_eq!(contract.approved_images(), &[]);
     }
 
     #[test]
@@ -333,14 +360,26 @@ mod tests {
         call_as(OWNER, NOW_SECONDS);
 
         // When
-        let slot = contract.add_slot("third-operator.near".parse().unwrap());
+        let slot = contract.add_slot("third-operator.near".parse().unwrap(), schemes());
 
         // Then
         expected.push(Slot {
             operator: "third-operator.near".parse().unwrap(),
+            schemes: schemes(),
             paused: false,
         });
         assert_eq!((slot, contract.slots()), (2, expected.as_slice()));
+    }
+
+    #[test]
+    #[should_panic(expected = "a slot needs at least one scheme")]
+    fn add_slot__should_reject_a_slot_without_schemes() {
+        // Given
+        let mut contract = contract();
+        call_as(OWNER, NOW_SECONDS);
+
+        // When
+        contract.add_slot(OPERATOR.parse().unwrap(), BTreeSet::new());
     }
 
     #[test]

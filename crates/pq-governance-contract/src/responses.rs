@@ -65,6 +65,12 @@ impl PqGovernance {
                 .all(|slot| usize::from(*slot) < self.slots.len()),
             "a requested slot does not exist"
         );
+        require!(
+            slots
+                .iter()
+                .all(|slot| self.slots[usize::from(*slot)].schemes.contains(&scheme)),
+            "a requested slot does not support the scheme"
+        );
         let request = self.accept_request(path, scheme, digests);
         let waiting: BTreeSet<_> = slots
             .into_iter()
@@ -206,7 +212,7 @@ mod tests {
         registration::Registration,
         test_utils::{
             BRIDGE, NOW_SECONDS, OPERATOR, OWNER, SLOT, call_as, call_with_key,
-            contract_with_signer, registration, signer_identity, store_registration,
+            contract_with_signer, registration, schemes, signer_identity, store_registration,
         },
     };
     use pq_signer_interface::Poll;
@@ -352,6 +358,24 @@ mod tests {
         sign_with(&mut contract, &[SLOT, 2], 1);
     }
 
+    #[test]
+    #[should_panic(expected = "a requested slot does not support the scheme")]
+    fn sign__should_reject_a_scheme_that_a_slot_does_not_support() {
+        // Given
+        let mut contract = contract_with_two_slots();
+
+        // When
+        contract
+            .sign(
+                PATH.to_string(),
+                SignatureScheme::BonsaiZcashHighVolume,
+                digests(),
+                [SLOT, OTHER_SLOT].into(),
+                1,
+            )
+            .detach();
+    }
+
     /// [`SLOT`] is paused.
     fn contract_with_a_paused_slot() -> PqGovernance {
         let mut contract = contract_with_two_slots();
@@ -393,7 +417,7 @@ mod tests {
         let mut contract = contract_with_two_slots();
         call_as(OWNER, NOW_SECONDS);
         for _ in 2..13 {
-            contract.add_slot(OPERATOR.parse().unwrap());
+            contract.add_slot(OPERATOR.parse().unwrap(), schemes());
         }
         call_as_signer();
         let digests = vec![SignatureDigest::new([7; 32]); 40];
