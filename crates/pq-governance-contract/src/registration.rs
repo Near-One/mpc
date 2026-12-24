@@ -67,7 +67,7 @@ pub struct Registration {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegisteredSigner {
     identity: Ed25519PublicKey,
-    operator: AccountId,
+    pub(crate) operator: AccountId,
     image: ImageApproval,
     expires_at_seconds: u64,
     pub(crate) root_secret: EncryptedRootSecret,
@@ -286,7 +286,7 @@ fn measurements(image: &ImageApproval) -> ExpectedMeasurements {
 mod tests {
     use super::*;
     use crate::test_utils::{
-        CONTRACT, NOW_SECONDS, OWNER, SLOT, call_as, contract, contract_with_image,
+        CONTRACT, NOW_SECONDS, OPERATOR, OWNER, SLOT, call_as, contract, contract_with_image,
         encrypted_root_secret, image_approval, registration, signer_identity, store_signer,
     };
     use mpc_primitives::hash::GenesisHash;
@@ -445,6 +445,7 @@ mod tests {
             poll(&contract),
             Poll::Active {
                 root_secret: encrypted_root_secret(),
+                operator: OPERATOR.parse().unwrap(),
             }
         );
     }

@@ -1,6 +1,7 @@
 //! All secret key handling of the signer.
 
 use blstrs::{G1Projective, G2Projective, Scalar};
+use chain_gateway::transaction_sender::TransactionSigner;
 use ed25519_dalek::Signer as _;
 use elliptic_curve::{Field as _, Group as _};
 use hkdf::Hkdf;
@@ -52,6 +53,11 @@ impl SessionKeys {
 
     pub fn sign_with_identity(&self, payload: &[u8]) -> [u8; 64] {
         self.identity.sign(payload).to_bytes()
+    }
+
+    /// Signs transactions of `account_id` with the identity key.
+    pub fn transaction_signer(&self, account_id: AccountId) -> TransactionSigner {
+        TransactionSigner::from_key(account_id, self.identity.clone())
     }
 
     /// The MPC contract has already verified the secret, and the signer reads it from final
@@ -149,7 +155,7 @@ pub(crate) mod test_utils {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use pq_signer_interface::{SignatureDigest, SignatureScheme};
+    use pq_signer_interface::{Delivery, SignatureDigest, SignatureScheme};
     use rstest::rstest;
 
     fn request() -> SignatureRequest {
@@ -159,6 +165,7 @@ mod tests {
             path: "treasury".to_string(),
             scheme: SignatureScheme::BonsaiZcash,
             digests: vec![],
+            delivery: Delivery::Http,
         }
     }
 

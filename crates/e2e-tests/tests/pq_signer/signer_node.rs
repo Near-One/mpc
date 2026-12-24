@@ -10,6 +10,7 @@ use e2e_tests::{E2eTestPorts as _, MpcCluster};
 use mpc_attestation::{attestation::DstackAttestation, report_data::ReportData};
 use near_account_id::AccountId;
 use near_indexer::{InitConfigArgs, near_primitives::types::Finality};
+use near_mpc_contract_interface::types::Ed25519PublicKey;
 use pq_signer::{
     push::HttpPusher,
     requests::{self, RequestQueue},
@@ -84,6 +85,7 @@ impl SignerNode {
         Session::new(
             &config,
             &self.gateway,
+            &self.gateway,
             &FakeTee,
             &publisher,
             &pusher,
@@ -125,7 +127,7 @@ impl GenerateAttestation for FakeTee {
 struct OperatorInbox(mpsc::UnboundedSender<Vec<u8>>);
 
 impl PublishRegistration for OperatorInbox {
-    fn publish_registration(&self, args: &[u8]) {
+    fn publish_registration(&self, _: &Ed25519PublicKey, args: &[u8]) {
         self.0
             .send(args.to_vec())
             .expect("the operator should be listening");

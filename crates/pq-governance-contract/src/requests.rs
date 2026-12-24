@@ -3,8 +3,8 @@
 use near_mpc_contract_interface::types::Ed25519PublicKey;
 use near_sdk::{AccountId, env, near, require};
 use pq_signer_interface::{
-    MAX_DIGESTS_PER_REQUEST, MAX_PATH_BYTES, Poll, RequestId, SignatureDigest, SignatureRequest,
-    SignatureScheme, SlotId,
+    Delivery, MAX_DIGESTS_PER_REQUEST, MAX_PATH_BYTES, Poll, RequestId, SignatureDigest,
+    SignatureRequest, SignatureScheme, SlotId,
 };
 
 use crate::{PqGovernance, PqGovernanceExt};
@@ -22,16 +22,55 @@ impl PqGovernance {
     /// Asks every slot to sign the digests with the caller's key for `path` and `scheme`. With no
     /// digests, signers only push the public key.
     ///
-    /// The contract only logs the request. Signers find it in the block, and push the result to the
-    /// delivery endpoint, not back to the caller. They give up on a request after a few minutes, for
-    /// example because the endpoint is down, or miss it if they are offline. If there is no result
-    /// by then, repeat the request: signing is deterministic, so the signatures are the same. Every
-    /// request uses up the signing budget, including a repeated one.
+    /// Signers push the result to their delivery endpoint, not back to the caller. To get it back,
+    /// call [`sign`](Self::sign) instead.
+    ///
+    /// The contract only logs the request, and signers find it in the block. They give up on a
+    /// request after a few minutes, for example because the endpoint is down, or miss it if they are
+    /// offline. If there is no result by then, repeat the request: signing is deterministic, so the
+    /// signatures are the same. Every request uses up the signing budget, including a repeated one.
     pub fn request_signature(
         &mut self,
         path: String,
         scheme: SignatureScheme,
         digests: Vec<SignatureDigest>,
+    ) -> RequestId {
+        self.announce_request(path, scheme, digests, Delivery::Http)
+    }
+
+    /// Whether a signer may sign, and its root secret.
+    pub fn poll(&self, slot: SlotId, identity: Ed25519PublicKey) -> Poll {
+        let Some(signer) = self.active_signer(slot, &identity) else {
+            return Poll::Unauthorized;
+        };
+        if self.paused {
+            return Poll::Paused;
+        }
+        Poll::Active {
+            root_secret: signer.root_secret.clone(),
+            operator: signer.operator.clone(),
+        }
+    }
+
+    pub fn signatures_used(&self, caller: AccountId, path: String, scheme: SignatureScheme) -> u64 {
+        self.signatures_used
+            .get(&KeyId {
+                caller,
+                path,
+                scheme,
+            })
+            .copied()
+            .unwrap_or(0)
+    }
+}
+
+impl PqGovernance {
+    pub(crate) fn announce_request(
+        &mut self,
+        path: String,
+        scheme: SignatureScheme,
+        digests: Vec<SignatureDigest>,
+        delivery: Delivery,
     ) -> RequestId {
         let caller = env::predecessor_account_id();
         require!(
@@ -64,37 +103,12 @@ impl PqGovernance {
             path,
             scheme,
             digests,
+            delivery,
         };
         env::log_str(&request.to_log());
         request_id
     }
 
-    /// Whether a signer may sign, and its root secret.
-    pub fn poll(&self, slot: SlotId, identity: Ed25519PublicKey) -> Poll {
-        let Some(signer) = self.active_signer(slot, &identity) else {
-            return Poll::Unauthorized;
-        };
-        if self.paused {
-            return Poll::Paused;
-        }
-        Poll::Active {
-            root_secret: signer.root_secret.clone(),
-        }
-    }
-
-    pub fn signatures_used(&self, caller: AccountId, path: String, scheme: SignatureScheme) -> u64 {
-        self.signatures_used
-            .get(&KeyId {
-                caller,
-                path,
-                scheme,
-            })
-            .copied()
-            .unwrap_or(0)
-    }
-}
-
-impl PqGovernance {
     fn use_budget(&mut self, key: KeyId, signatures: usize) {
         if signatures == 0 {
             return;
@@ -166,6 +180,7 @@ mod tests {
             path: PATH.to_string(),
             scheme: SignatureScheme::BonsaiZcash,
             digests: digests(digest_count),
+            delivery: Delivery::Http,
         };
         assert_eq!(test_utils::get_logs(), vec![logged.to_log()]);
         assert_eq!(

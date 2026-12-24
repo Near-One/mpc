@@ -118,7 +118,7 @@ impl RequestQueue {
         self.pending.remove(position).map(QueuedRequest)
     }
 
-    /// Tries the request again later. Other requests go first until then.
+    /// Takes up the request again later. Other requests go first until then.
     pub fn retry(&mut self, QueuedRequest(mut pending): QueuedRequest) {
         pending.next_attempt = Instant::now() + RETRY_INTERVAL;
         self.pending.push_back(pending);
@@ -182,7 +182,7 @@ mod tests {
         test_utils::{block, queue},
         *,
     };
-    use pq_signer_interface::{RequestId, SignatureScheme};
+    use pq_signer_interface::{Delivery, RequestId, SignatureScheme};
     use rstest::rstest;
     use tokio::time;
 
@@ -193,6 +193,7 @@ mod tests {
             path: "treasury".to_string(),
             scheme: SignatureScheme::BonsaiZcash,
             digests: vec![],
+            delivery: Delivery::Http,
         }
         .to_log()
     }

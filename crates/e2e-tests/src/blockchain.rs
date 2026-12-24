@@ -93,6 +93,29 @@ impl NearBlockchain {
         })
     }
 
+    /// Lets `key` call one method of `contract_id` from `account_id`.
+    pub async fn add_function_call_key(
+        &self,
+        account_id: &near_account_id::AccountId,
+        signer_key: &SigningKey,
+        key: near_kit::signer::PublicKey,
+        contract_id: &near_account_id::AccountId,
+        method: &str,
+    ) -> anyhow::Result<()> {
+        self.make_client(account_id, signer_key)
+            .transaction(account_id.clone())
+            .add_action(Action::add_function_call_key(
+                key,
+                contract_id.clone(),
+                vec![method.to_string()],
+                None,
+            ))
+            .await
+            .and_then(|outcome| Ok(outcome.result()?))
+            .map_err(|e| anyhow::anyhow!("failed to add access key to {account_id}: {e}"))?;
+        Ok(())
+    }
+
     pub async fn delete_access_key(
         &self,
         account_id: &near_account_id::AccountId,

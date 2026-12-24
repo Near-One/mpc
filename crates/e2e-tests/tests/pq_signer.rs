@@ -13,8 +13,8 @@ use near_mpc_contract_interface::types::{
     DomainConfig, DomainId, DomainPurpose, Ed25519PublicKey, Protocol, ReconstructionThreshold,
 };
 use pq_signer_interface::{
-    ImageApproval, InitArgs, RequestId, SignatureDigest, SignatureScheme, SignerKeys, SlotId,
-    method_names,
+    ImageApproval, InitArgs, MAX_DIGESTS_PER_REQUEST, RequestId, SignatureDigest, SignatureScheme,
+    SignerKeys, SignerResponse, SlotId, method_names,
 };
 use serde_json::json;
 use test_utils::attestation;
@@ -50,12 +50,58 @@ async fn pq_signer__should_sign_a_zcash_transaction_requested_on_chain() {
         let request_id = bridge.request_signature(&digests).await;
         let result = bridge.endpoint.wait_for(request_id, &identity).await;
 
-        (withdrawal.sign(&result.signatures), withdrawal)
+        let signatures: Vec<_> = result
+            .signatures
+            .into_iter()
+            .map(|signed_digest| signed_digest.signature)
+            .collect();
+        (withdrawal.sign(&signatures), withdrawal)
     });
     let (transaction, withdrawal) = scenario.await;
 
     // Then
     withdrawal.assert_valid_spend(&transaction);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[expect(non_snake_case)]
+async fn pq_signer__should_return_signatures_to_the_caller() {
+    // Given
+    let bridge = Bridge::start(common::PQ_SIGNER_ON_CHAIN_PORT_SEED).await;
+    let scenario = bridge.with_registered_signer(async |_| {
+        let treasury_public_key = bridge.sign(&[]).await.public_key;
+        let withdrawal = Withdrawal::new(&treasury_public_key);
+
+        // When
+        let response = bridge.sign(&withdrawal.signature_digests()).await;
+
+        (withdrawal.sign(&response.signatures), withdrawal)
+    });
+    let (transaction, withdrawal) = scenario.await;
+
+    // Then
+    withdrawal.assert_valid_spend(&transaction);
+}
+
+/// Checks that the gas of the contract and the signer covers the largest request.
+#[tokio::test(flavor = "multi_thread")]
+#[expect(non_snake_case)]
+async fn pq_signer__should_return_the_largest_request_to_the_caller() {
+    // Given
+    let bridge = Bridge::start(common::PQ_SIGNER_LARGEST_REQUEST_PORT_SEED).await;
+    let digests: Vec<_> = (0..MAX_DIGESTS_PER_REQUEST)
+        .map(|index| [u8::try_from(index).unwrap(); 32])
+        .collect();
+
+    // When
+    let response = bridge
+        .with_registered_signer(async |_| bridge.sign(&digests).await)
+        .await;
+
+    // Then
+    let sizes: Vec<_> = response.signatures.iter().map(Vec::len).collect();
+    let expected = [SignatureScheme::BonsaiZcash.signature_bytes(); MAX_DIGESTS_PER_REQUEST];
+    assert_eq!((response.slot, sizes.as_slice()), (SLOT, &expected[..]));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -204,6 +250,18 @@ impl Bridge {
                 ),
             )
             .await;
+        self.cluster
+            .blockchain
+            .add_function_call_key(
+                &self.operator.id,
+                &self.operator.key,
+                near_kit::signer::PublicKey::ed25519_from_bytes(keys.identity.0)
+                    .expect("the identity key should be valid"),
+                &self.contract_id,
+                method_names::RESPOND,
+            )
+            .await
+            .expect("the operator should add the signer's key");
         let active: Vec<Ed25519PublicKey> = self
             .cluster
             .blockchain
@@ -236,6 +294,29 @@ impl Bridge {
         .await
         .json()
         .expect("the contract should return the request id")
+    }
+
+    /// Waits for the only slot to respond.
+    async fn sign(&self, digests: &[[u8; 32]]) -> SignerResponse {
+        let digests: Vec<_> = digests.iter().copied().map(SignatureDigest::new).collect();
+        let outcome = self
+            .call(
+                &self.requester,
+                "sign",
+                &json!({
+                    "path": TREASURY_PATH,
+                    "scheme": SignatureScheme::BonsaiZcash,
+                    "digests": digests,
+                    "min_slots": 1,
+                }),
+            )
+            .await;
+        let result = outcome.result().expect("the call should return a result");
+        let [response]: [SignerResponse; 1] = borsh::from_slice::<Vec<SignerResponse>>(&result)
+            .expect("the result should decode")
+            .try_into()
+            .expect("one slot should respond");
+        response
     }
 
     async fn call(

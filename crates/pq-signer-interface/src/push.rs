@@ -12,7 +12,8 @@ pub const IDENTITY_SIGNATURE_HEADER: &str = "x-signature";
 
 const IDENTITY_SIGNATURE_TAG: &[u8] = b"near-pq-signer/push/v1";
 
-/// The JSON body that a signer posts to the delivery endpoint for every request.
+/// The JSON body that a signer posts to the delivery endpoint for every request with
+/// [`Delivery::Http`](crate::Delivery::Http).
 ///
 /// The endpoint must check the identity signature over the raw body, and look up the identity key
 /// in the governance contract's `active_signers`. It must store the result before it answers with

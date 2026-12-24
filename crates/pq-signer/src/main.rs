@@ -5,6 +5,7 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use chain_gateway::{ChainGateway, NodeConfig, NodeHandle};
 use clap::Parser;
 use near_indexer::near_primitives::types::Finality;
+use near_mpc_contract_interface::types::Ed25519PublicKey;
 use pq_signer::{
     config::StartConfig,
     near_home,
@@ -72,7 +73,12 @@ async fn run(config: StartConfig, attester: TeeAuthority) -> anyhow::Result<()> 
 struct LogRegistration;
 
 impl PublishRegistration for LogRegistration {
-    fn publish_registration(&self, args: &[u8]) {
+    fn publish_registration(&self, identity: &Ed25519PublicKey, args: &[u8]) {
+        tracing::info!(
+            access_key = String::from(identity),
+            method = method_names::RESPOND,
+            "add this function-call access key for the governance contract to the slot's operator"
+        );
         tracing::info!(
             method = method_names::REQUEST_ROOT_SECRET,
             args_base64 = BASE64_STANDARD.encode(args),
@@ -109,6 +115,7 @@ async fn sign_requests(
     loop {
         Session::new(
             &config,
+            gateway,
             gateway,
             &attester,
             &LogRegistration,

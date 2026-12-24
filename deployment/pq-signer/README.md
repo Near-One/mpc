@@ -47,6 +47,12 @@ for attestation collateral.
 5. **Register.** Once its NEAR node is synced, the signer logs the arguments of
    `request_root_secret`. Submit them from the slot operator's account. Until it is registered, the
    signer logs a new attestation every 10 minutes; use the latest.
+6. **Let it respond on chain.** The signer also logs an access key. Add it to the slot operator's
+   account as a function-call key for the method `respond` of the governance contract. The signer
+   uses it to return signatures to callers of `sign`, and the operator's account pays the gas.
+
+Every registration has a new access key, also after a restart, so repeat both steps then. The old key
+can be deleted.
 
 A new image needs a new compose file, and so a new CVM. Start it, register it, then revoke the old
 image.

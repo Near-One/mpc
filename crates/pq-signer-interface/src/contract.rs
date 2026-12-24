@@ -27,8 +27,10 @@ pub const MAX_PATH_BYTES: usize = 256;
 const SIGNER_BINDING_TAG: &[u8] = b"near-pq-signer/binding/v1";
 
 pub mod method_names {
+    pub const AWAITS_RESPONSE: &str = "awaits_response";
     pub const POLL: &str = "poll";
     pub const REQUEST_ROOT_SECRET: &str = "request_root_secret";
+    pub const RESPOND: &str = "respond";
 }
 
 define_hash!(
@@ -114,6 +116,13 @@ impl SignatureScheme {
             Self::BonsaiZcashHighVolume => 1 << 28,
         }
     }
+
+    /// The exact size of one signature.
+    pub const fn signature_bytes(self) -> usize {
+        match self {
+            Self::BonsaiZcash | Self::BonsaiZcashHighVolume => 7812,
+        }
+    }
 }
 
 /// Public keys generated inside the TEE at every start.
@@ -125,7 +134,8 @@ impl SignatureScheme {
 pub struct SignerKeys {
     /// The MPC network encrypts the root secret to this key.
     pub ckd: CKDAppPublicKeyPV,
-    /// Signs everything the signer pushes.
+    /// Signs everything the signer pushes, and its calls of `respond`. These are only possible if it
+    /// is an access key of the slot's operator.
     pub identity: Ed25519PublicKey,
 }
 
@@ -143,6 +153,8 @@ pub enum Poll {
     Paused,
     Active {
         root_secret: EncryptedRootSecret,
+        /// The account that the signer sends its transactions from.
+        operator: AccountId,
     },
 }
 
@@ -165,8 +177,36 @@ pub struct SignatureRequest {
     pub caller: AccountId,
     pub path: String,
     pub scheme: SignatureScheme,
-    /// If empty, the signer only pushes the public key.
+    /// If empty, the signer only returns the public key.
     pub digests: Vec<SignatureDigest>,
+    pub delivery: Delivery,
+}
+
+/// Where signers send the result of a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    /// To the delivery endpoint of the signer, as a [`SignerPush`](crate::SignerPush).
+    Http,
+    /// To the governance contract, as a [`SignerResponse`]. The contract returns it to the caller.
+    Contract,
+}
+
+/// The result of one slot. The governance contract returns a borsh-encoded list of these to the
+/// callers of `sign`.
+///
+/// The contract checks who sent it, but not the signatures.
+#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[cfg_attr(
+    all(feature = "abi", not(target_arch = "wasm32")),
+    derive(borsh::BorshSchema)
+)]
+pub struct SignerResponse {
+    pub slot: SlotId,
+    /// In the encoding of the scheme, like the signatures.
+    pub public_key: Vec<u8>,
+    /// One per requested digest, in the same order.
+    pub signatures: Vec<Vec<u8>>,
 }
 
 /// Commits a signer's attestation to the contract, chain and slot it registers for.

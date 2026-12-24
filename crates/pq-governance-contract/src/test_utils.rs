@@ -3,7 +3,7 @@ use near_mpc_contract_interface::types::{
     Bls12381G1PublicKey, Bls12381G2PublicKey, CKDAppPublicKeyPV, CKDResponse, DomainId,
     Ed25519PublicKey,
 };
-use near_sdk::{Gas, test_utils::VMContextBuilder, testing_env};
+use near_sdk::{CurveType, Gas, PublicKey, test_utils::VMContextBuilder, testing_env};
 use pq_signer_interface::{EncryptedRootSecret, ImageApproval, InitArgs, SignerKeys, SlotId};
 use test_utils::attestation;
 
@@ -19,10 +19,16 @@ pub const APPROVAL_DELAY_SECONDS: u64 = 1_000;
 pub const NOW_SECONDS: u64 = attestation::VALID_ATTESTATION_TIMESTAMP;
 
 pub fn call_as(caller: &str, now_seconds: u64) {
+    call_with_key(caller, [0; 32], now_seconds);
+}
+
+pub fn call_with_key(caller: &str, key: [u8; 32], now_seconds: u64) {
+    let key = PublicKey::from_parts(CurveType::ED25519, key.to_vec()).unwrap();
     testing_env!(
         VMContextBuilder::new()
             .current_account_id(CONTRACT.parse().unwrap())
             .predecessor_account_id(caller.parse().unwrap())
+            .signer_account_pk(key)
             .block_timestamp(now_seconds * 1_000_000_000)
             .prepaid_gas(Gas::from_tgas(1_000))
             .build()
@@ -81,9 +87,17 @@ pub fn signer_identity() -> Ed25519PublicKey {
 }
 
 pub fn store_signer(contract: &mut PqGovernance, identity: u8, expires_at_seconds: u64) {
+    store_registration(contract, registration(identity), expires_at_seconds);
+}
+
+pub fn store_registration(
+    contract: &mut PqGovernance,
+    registration: Registration,
+    expires_at_seconds: u64,
+) {
     let EncryptedRootSecret { big_y, big_c } = encrypted_root_secret();
     contract.on_root_secret(
-        registration(identity),
+        registration,
         image_approval(),
         expires_at_seconds,
         Ok(CKDResponse { big_y, big_c }),

@@ -1,5 +1,5 @@
-//! Decides which signers receive the root secret of the signing keys, and announces
-//! signature requests to them.
+//! Decides which signers receive the root secret of the signing keys, announces signature requests
+//! to them, and returns the signatures to callers that want them on chain.
 //!
 //! The account id of this contract is part of every signing key: if the account is lost, so are the
 //! keys.
@@ -8,13 +8,14 @@
 
 mod registration;
 mod requests;
+mod responses;
 
 use mpc_primitives::hash::{GenesisHash, NodeImageHash};
 use near_mpc_contract_interface::types::DomainId;
 use near_sdk::{AccountId, BorshStorageKey, PanicOnDefault, env, near, require, store::LookupMap};
-use pq_signer_interface::{ImageApproval, InitArgs, RequestId, SlotId};
+use pq_signer_interface::{ImageApproval, InitArgs, RequestId, SignerResponse, SlotId};
 
-use crate::{registration::RegisteredSigner, requests::KeyId};
+use crate::{registration::RegisteredSigner, requests::KeyId, responses::PendingRequest};
 
 /// The most cosigners that a Zcash input can check.
 const MAX_SLOTS: usize = 20;
@@ -38,6 +39,9 @@ pub struct PqGovernance {
     /// Never decreases, so a key stays within its budget even if every signer loses its state.
     signatures_used: LookupMap<KeyId, u64>,
     next_request_id: RequestId,
+    pending: LookupMap<RequestId, PendingRequest>,
+    /// Only responses to pending requests.
+    responses: LookupMap<(RequestId, SlotId), SignerResponse>,
 }
 
 #[near(serializers = [borsh])]
@@ -52,6 +56,8 @@ struct ApprovedImage {
 enum StorageKey {
     Signers,
     SignaturesUsed,
+    Pending,
+    Responses,
 }
 
 #[near]
@@ -77,6 +83,8 @@ impl PqGovernance {
             signers: LookupMap::new(StorageKey::Signers),
             signatures_used: LookupMap::new(StorageKey::SignaturesUsed),
             next_request_id: 0,
+            pending: LookupMap::new(StorageKey::Pending),
+            responses: LookupMap::new(StorageKey::Responses),
         }
     }
 

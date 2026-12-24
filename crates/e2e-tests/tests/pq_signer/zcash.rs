@@ -5,7 +5,6 @@
 
 use std::{cell::RefCell, convert::Infallible};
 
-use pq_signer_interface::DigestSignature;
 use rand::{rand_core::UnwrapErr, rngs::SysRng};
 use sapling_crypto::prover::mock::{MockOutputProver, MockSpendProver};
 use zcash_primitives::transaction::{
@@ -62,7 +61,7 @@ impl Withdrawal {
     }
 
     /// Returns the encoded transaction, ready to broadcast.
-    pub fn sign(&self, signatures: &[DigestSignature]) -> Vec<u8> {
+    pub fn sign(&self, signatures: &[Vec<u8>]) -> Vec<u8> {
         let transaction = self
             .build(&ExternalSignatures(signatures))
             .expect("the transaction should build with valid signatures");
@@ -193,7 +192,7 @@ impl PqSigner for RecordDigests {
     }
 }
 
-struct ExternalSignatures<'a>(&'a [DigestSignature]);
+struct ExternalSignatures<'a>(&'a [Vec<u8>]);
 
 impl PqSigner for ExternalSignatures<'_> {
     type Error = bonsai::LengthError;
@@ -201,7 +200,7 @@ impl PqSigner for ExternalSignatures<'_> {
     fn sign(&self, _: &[PqSigningRequest]) -> Result<PqSigningOutcome, Self::Error> {
         self.0
             .iter()
-            .map(|input| bonsai::Signature::from_bytes(&input.signature))
+            .map(|signature| bonsai::Signature::from_bytes(signature))
             .collect::<Result<_, _>>()
             .map(PqSigningOutcome::Signed)
     }

@@ -46,7 +46,7 @@ impl SignatureRequest {
 #[expect(non_snake_case)]
 mod tests {
     use super::*;
-    use crate::{SignatureDigest, SignatureScheme};
+    use crate::{Delivery, SignatureDigest, SignatureScheme};
     use rstest::rstest;
 
     fn request() -> SignatureRequest {
@@ -56,6 +56,7 @@ mod tests {
             path: "treasury".to_string(),
             scheme: SignatureScheme::BonsaiZcash,
             digests: vec![SignatureDigest::new([2; 32])],
+            delivery: Delivery::Http,
         }
     }
 
@@ -72,7 +73,7 @@ mod tests {
         assert_eq!(
             log,
             format!(
-                r#"EVENT_JSON:{{"standard":"pq-signer","version":"1.0.0","event":"signature_request","data":{{"id":7,"caller":"bridge.near","path":"treasury","scheme":"bonsai_zcash","digests":["{digest}"]}}}}"#
+                r#"EVENT_JSON:{{"standard":"pq-signer","version":"1.0.0","event":"signature_request","data":{{"id":7,"caller":"bridge.near","path":"treasury","scheme":"bonsai_zcash","digests":["{digest}"],"delivery":"http"}}}}"#
             )
         );
     }
@@ -97,10 +98,12 @@ mod tests {
         assert_eq!(SignatureRequest::from_log(&log).unwrap(), None);
     }
 
-    #[test]
-    fn from_log__should_report_an_unknown_scheme() {
+    #[rstest]
+    #[case::scheme("bonsai_zcash", "future_scheme")]
+    #[case::delivery("http", "future_delivery")]
+    fn from_log__should_report_an_unknown(#[case] known: &str, #[case] unknown: &str) {
         // Given
-        let log = request().to_log().replace("bonsai_zcash", "future_scheme");
+        let log = request().to_log().replace(known, unknown);
 
         // When
         let result = SignatureRequest::from_log(&log);
