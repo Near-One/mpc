@@ -1636,87 +1636,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bonsai-governance-contract"
-version = "0.1.0"
-dependencies = [
- "bonsai-governance-contract",
- "bonsai-signer-interface",
- "borsh",
- "mpc-attestation",
- "mpc-primitives",
- "near-account-id",
- "near-mpc-contract-interface",
- "near-sdk",
- "rstest",
- "tee-verifier-interface",
- "test-utils",
-]
-
-[[package]]
-name = "bonsai-signer"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.23.1",
- "blstrs",
- "bonsai-signer-interface",
- "borsh",
- "chain-gateway",
- "clap",
- "durable-fs",
- "ed25519-dalek 3.0.0",
- "elliptic-curve 0.14.3",
- "hex",
- "hkdf",
- "httpmock",
- "launcher-interface",
- "mpc-attestation",
- "mpc-primitives",
- "near-account-id",
- "near-config-utils 2.15.3",
- "near-contract-transport",
- "near-indexer",
- "near-mpc-bounded-collections",
- "near-mpc-contract-interface",
- "rand 0.10.5",
- "reqwest 0.13.5",
- "rstest",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "tee-authority",
- "tee-launcher",
- "tempfile",
- "test-utils",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 1.1.6+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
- "zeroize",
- "zpq-blake2-160",
-]
-
-[[package]]
-name = "bonsai-signer-interface"
-version = "0.1.0"
-dependencies = [
- "borsh",
- "derive_more 2.1.1",
- "mpc-primitives",
- "near-account-id",
- "near-mpc-contract-interface",
- "rstest",
- "schemars 0.8.22",
- "serde",
- "serde_json",
- "serde_with",
- "sha2 0.11.3",
-]
-
-[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3428,8 +3347,6 @@ dependencies = [
  "backon",
  "base64 0.23.1",
  "blstrs",
- "bonsai-signer",
- "bonsai-signer-interface",
  "borsh",
  "bs58 0.5.1",
  "chain-gateway",
@@ -3454,6 +3371,8 @@ dependencies = [
  "near-mpc-crypto-types",
  "near-mpc-sdk",
  "near-sandbox",
+ "pq-signer",
+ "pq-signer-interface",
  "rand 0.10.5",
  "rcgen",
  "regex",
@@ -9412,6 +9331,87 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85eae3c4ed2f50dcfe72643da4befc30deadb458a9b590d720cde2f2b1e97da9"
 dependencies = [
  "zerocopy",
+]
+
+[[package]]
+name = "pq-governance-contract"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "mpc-attestation",
+ "mpc-primitives",
+ "near-account-id",
+ "near-mpc-contract-interface",
+ "near-sdk",
+ "pq-governance-contract",
+ "pq-signer-interface",
+ "rstest",
+ "tee-verifier-interface",
+ "test-utils",
+]
+
+[[package]]
+name = "pq-signer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "blstrs",
+ "borsh",
+ "chain-gateway",
+ "clap",
+ "durable-fs",
+ "ed25519-dalek 3.0.0",
+ "elliptic-curve 0.14.3",
+ "hex",
+ "hkdf",
+ "httpmock",
+ "launcher-interface",
+ "mpc-attestation",
+ "mpc-primitives",
+ "near-account-id",
+ "near-config-utils 2.15.3",
+ "near-contract-transport",
+ "near-indexer",
+ "near-mpc-bounded-collections",
+ "near-mpc-contract-interface",
+ "pq-signer-interface",
+ "rand 0.10.5",
+ "reqwest 0.13.5",
+ "rstest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tee-authority",
+ "tee-launcher",
+ "tempfile",
+ "test-utils",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml 1.1.6+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "zeroize",
+ "zpq-blake2-160",
+]
+
+[[package]]
+name = "pq-signer-interface"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "derive_more 2.1.1",
+ "mpc-primitives",
+ "near-account-id",
+ "near-mpc-contract-interface",
+ "rstest",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "serde_with",
+ "sha2 0.11.3",
 ]
 
 [[package]]

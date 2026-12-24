@@ -2,11 +2,11 @@
 # Script to reproducibly build the docker images for the node and launcher
 #
 # Requirements: docker, docker-buildx, git, find, touch, podman
-# Extra requirements if using --node, --rust-launcher or --bonsai-signer: repro-env
+# Extra requirements if using --node, --rust-launcher or --pq-signer: repro-env
 # Extra requirements if using --push: skopeo, docker must be logged in to registry
 #
 # Usage:
-#   ./deployment/build-images.sh [--node] [--rust-launcher] [--bonsai-signer] [--push]
+#   ./deployment/build-images.sh [--node] [--rust-launcher] [--pq-signer] [--push]
 # If no image flags are used, the node and launcher images are built
 # Manifest digests are always computed and printed (via a pinned skopeo image)
 
@@ -15,7 +15,7 @@ set -euo pipefail
 
 USE_RUST_LAUNCHER=false
 USE_NODE=false
-USE_BONSAI_SIGNER=false
+USE_PQ_SIGNER=false
 USE_PUSH=false
 
 for arg in "$@"
@@ -27,21 +27,21 @@ do
     --rust-launcher)
       USE_RUST_LAUNCHER=true
       ;;
-    --bonsai-signer)
-      USE_BONSAI_SIGNER=true
+    --pq-signer)
+      USE_PQ_SIGNER=true
       ;;
     --push)
       USE_PUSH=true
       ;;
     *)
       echo "Unknown parameter: $arg"
-      echo "Usage: $0 [--node] [--rust-launcher] [--bonsai-signer] [--push]"
+      echo "Usage: $0 [--node] [--rust-launcher] [--pq-signer] [--push]"
       exit 1
       ;;
   esac
 done
 
-if ! $USE_RUST_LAUNCHER && ! $USE_NODE && ! $USE_BONSAI_SIGNER; then
+if ! $USE_RUST_LAUNCHER && ! $USE_NODE && ! $USE_PQ_SIGNER; then
     USE_RUST_LAUNCHER=true
     USE_NODE=true
 fi
@@ -61,7 +61,7 @@ require_cmds() {
 
 require_cmds docker git find touch podman
 
-if $USE_NODE || $USE_RUST_LAUNCHER || $USE_BONSAI_SIGNER; then
+if $USE_NODE || $USE_RUST_LAUNCHER || $USE_PQ_SIGNER; then
     require_cmds repro-env
 fi
 
@@ -84,8 +84,8 @@ DOCKERFILE_NODE=deployment/Dockerfile-node
 DOCKERFILE_RUST_LAUNCHER=deployment/Dockerfile-rust-launcher
 : "${RUST_LAUNCHER_IMAGE_NAME:=mpc-rust-launcher}"
 
-DOCKERFILE_BONSAI_SIGNER=deployment/Dockerfile-bonsai-signer
-: "${BONSAI_SIGNER_IMAGE_NAME:=bonsai-signer}"
+DOCKERFILE_PQ_SIGNER=deployment/Dockerfile-pq-signer
+: "${PQ_SIGNER_IMAGE_NAME:=pq-signer}"
 
 
 SOURCE_DATE_EPOCH=0
@@ -215,7 +215,7 @@ if $USE_NODE; then
     node_manifest_digest="$(manifest_digest_from_dir "$node_skopeo_dir")"
 fi
 
-if $USE_BONSAI_SIGNER; then
+if $USE_PQ_SIGNER; then
     # The same pins as for the node above, since both embed nearcore
     SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH \
     JEMALLOC_SYS_WITH_LG_VADDR=48 \
@@ -228,13 +228,13 @@ if $USE_BONSAI_SIGNER; then
       --env JEMALLOC_SYS_WITH_LG_PAGE \
       --env JEMALLOC_SYS_WITH_LG_HUGEPAGE \
       --env GIT_CEILING_DIRECTORIES \
-      -- cargo build -p bonsai-signer --profile reproducible --locked
-    bonsai_signer_binary_hash=$(sha256sum target/reproducible/bonsai-signer | cut -d' ' -f1)
+      -- cargo build -p pq-signer --profile reproducible --locked
+    pq_signer_binary_hash=$(sha256sum target/reproducible/pq-signer | cut -d' ' -f1)
 
-    bonsai_signer_tar="$(mktemp --suffix=.tar)"
-    build_reproducible_image "$BONSAI_SIGNER_IMAGE_NAME" "$DOCKERFILE_BONSAI_SIGNER" "$bonsai_signer_tar"
-    bonsai_signer_skopeo_dir="$(skopeo_compress "$bonsai_signer_tar")"
-    bonsai_signer_manifest_digest="$(manifest_digest_from_dir "$bonsai_signer_skopeo_dir")"
+    pq_signer_tar="$(mktemp --suffix=.tar)"
+    build_reproducible_image "$PQ_SIGNER_IMAGE_NAME" "$DOCKERFILE_PQ_SIGNER" "$pq_signer_tar"
+    pq_signer_skopeo_dir="$(skopeo_compress "$pq_signer_tar")"
+    pq_signer_manifest_digest="$(manifest_digest_from_dir "$pq_signer_skopeo_dir")"
 fi
 
 if $USE_PUSH; then
@@ -262,8 +262,8 @@ if $USE_PUSH; then
         skopeo copy --preserve-digests "dir:$rust_launcher_skopeo_dir" "docker://docker.io/nearone/$RUST_LAUNCHER_IMAGE_NAME:$image_tag"
     fi
 
-    if $USE_BONSAI_SIGNER; then
-        skopeo copy --preserve-digests "dir:$bonsai_signer_skopeo_dir" "docker://docker.io/nearone/$BONSAI_SIGNER_IMAGE_NAME:$image_tag"
+    if $USE_PQ_SIGNER; then
+        skopeo copy --preserve-digests "dir:$pq_signer_skopeo_dir" "docker://docker.io/nearone/$PQ_SIGNER_IMAGE_NAME:$image_tag"
     fi
 fi
 
@@ -277,7 +277,7 @@ if $USE_RUST_LAUNCHER; then
     echo "rust launcher binary hash: $rust_launcher_binary_hash"
     echo "rust launcher manifest digest: $rust_launcher_manifest_digest"
 fi
-if $USE_BONSAI_SIGNER; then
-    echo "bonsai signer binary hash: $bonsai_signer_binary_hash"
-    echo "bonsai signer manifest digest: $bonsai_signer_manifest_digest"
+if $USE_PQ_SIGNER; then
+    echo "pq signer binary hash: $pq_signer_binary_hash"
+    echo "pq signer manifest digest: $pq_signer_manifest_digest"
 fi

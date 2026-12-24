@@ -216,8 +216,8 @@ args = [
   "--locked",
 ]
 
-[tasks.build-bonsai-governance-contract-optimized]
-description = "Build the bonsai-governance-contract WASM used by the E2E tests"
+[tasks.build-pq-governance-contract-optimized]
+description = "Build the pq-governance-contract WASM used by the E2E tests"
 condition = { env_not_set = ["E2E_SKIP_BUILD"] }
 command = "cargo"
 args = [
@@ -227,7 +227,7 @@ args = [
   "--no-abi",
   "--profile=release-contract",
   "--manifest-path",
-  "crates/bonsai-governance-contract/Cargo.toml",
+  "crates/pq-governance-contract/Cargo.toml",
   "--locked",
 ]
 
@@ -270,7 +270,7 @@ dependencies = [
   "build-mpc-contract-optimized",
   "build-tee-verifier-optimized",
   "build-test-parallel-contract-optimized",
-  "build-bonsai-governance-contract-optimized",
+  "build-pq-governance-contract-optimized",
   "build-backup-cli",
 ]
 command = "cargo"
@@ -288,7 +288,7 @@ args = [
 ]
 
 [tasks._run-e2e-logic.env]
-BONSAI_GOVERNANCE_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/bonsai_governance_contract/bonsai_governance_contract.wasm"
+PQ_GOVERNANCE_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/pq_governance_contract/pq_governance_contract.wasm"
 MPC_CONTRACT_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/mpc_contract/mpc_contract.wasm"
 MPC_PARALLEL_CONTRACT_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/test_parallel_contract/test_parallel_contract.wasm"
 MPC_TEE_VERIFIER_WASM = "${CARGO_MAKE_WORKING_DIRECTORY}/target/near/tee_verifier/tee_verifier.wasm"

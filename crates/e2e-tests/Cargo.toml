@@ -42,8 +42,6 @@ tracing = { workspace = true }
 [dev-dependencies]
 axum = { workspace = true }
 blstrs = { workspace = true }
-bonsai-signer = { workspace = true }
-bonsai-signer-interface = { workspace = true }
 borsh = { workspace = true }
 chain-gateway = { workspace = true }
 group = { workspace = true }
@@ -52,6 +50,8 @@ mpc-attestation = { workspace = true }
 mpc-primitives = { workspace = true }
 near-indexer = { workspace = true }
 near-mpc-bounded-collections = { workspace = true }
+pq-signer = { workspace = true }
+pq-signer-interface = { workspace = true }
 regex = { workspace = true }
 rstest = { workspace = true }
 sapling-crypto = { workspace = true, features = ["test-dependencies"] }

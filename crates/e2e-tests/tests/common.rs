@@ -47,8 +47,8 @@ pub const BACKUP_SERVICE_RUN_EMBEDDED_NODE_PORT_SEED: u16 = 29;
 pub const LEADER_FAILOVER_PORT_SEED: u16 = 30;
 pub const FOREIGN_TX_DOMAIN_AFTER_REGISTRATION_PORT_SEED: u16 = 31;
 pub const MAINNET_PROTOCOL_PORT_SEED: u16 = 32;
-pub const BONSAI_SIGNER_PORT_SEED: u16 = 33;
-pub const BONSAI_SIGNER_RECOVERY_PORT_SEED: u16 = 34;
+pub const PQ_SIGNER_PORT_SEED: u16 = 33;
+pub const PQ_SIGNER_RECOVERY_PORT_SEED: u16 = 34;
 
 /// Start a cluster, wait for Running state and, if a domain uses [`Protocol::CaitSith`], for
 /// triples to buffer.
@@ -331,14 +331,14 @@ pub fn must_load_tee_verifier_wasm() -> Vec<u8> {
     )
 }
 
-pub fn must_load_bonsai_governance_wasm() -> Vec<u8> {
+pub fn must_load_pq_governance_wasm() -> Vec<u8> {
     test_utils::contract_build::must_load_wasm(
-        "BONSAI_GOVERNANCE_WASM",
-        "target/near/bonsai_governance_contract/bonsai_governance_contract.wasm",
+        "PQ_GOVERNANCE_WASM",
+        "target/near/pq_governance_contract/pq_governance_contract.wasm",
         test_utils::contract_build::ContractBuilder::new(
-            "crates/bonsai-governance-contract/Cargo.toml",
+            "crates/pq-governance-contract/Cargo.toml",
         )
-        .out_dir("target/near/bonsai_governance_contract"),
+        .out_dir("target/near/pq_governance_contract"),
     )
 }
 

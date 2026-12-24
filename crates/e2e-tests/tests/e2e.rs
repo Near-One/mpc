@@ -1,4 +1,3 @@
-mod bonsai_signer;
 mod cancellation_of_resharing;
 mod ckd_verification;
 mod cleanup_lagging_node;
@@ -15,6 +14,7 @@ mod mainnet_protocol;
 mod migration_endpoint;
 mod migration_service;
 mod parallel_sign_calls;
+mod pq_signer;
 mod request_during_resharing;
 mod request_lifecycle;
 mod sigterm_handler;

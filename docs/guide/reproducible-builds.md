@@ -50,10 +50,10 @@ embeds git metadata from `.git`, so a different checkout gives a different diges
 ./deployment/build-images.sh --rust-launcher
 ```
 
-**Build only the [Bonsai signer](../../deployment/bonsai-signer/README.md) image** (not built by default):
+**Build only the [PQ signer](../../deployment/pq-signer/README.md) image** (not built by default):
 
 ```bash
-./deployment/build-images.sh --bonsai-signer
+./deployment/build-images.sh --pq-signer
 ```
 
 The script will output the image hashes and other build information, which can be used to verify the reproducibility of the build.

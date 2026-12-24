@@ -348,10 +348,10 @@ forwarded verbatim, and nextest only accepts filters, not flags, after `--`.
 
 The task runner builds six things before tests run: the mpc-node binary with
 the `network-hardship-simulation` feature, the MPC contract WASM, the
-tee-verifier WASM, the test parallel contract WASM, the Bonsai governance
+tee-verifier WASM, the test parallel contract WASM, the PQ governance
 contract WASM, and the backup CLI. WASM paths are passed to tests via the
 `MPC_CONTRACT_WASM`, `MPC_TEE_VERIFIER_WASM`, `MPC_PARALLEL_CONTRACT_WASM` and
-`BONSAI_GOVERNANCE_WASM` environment variables, read by the `must_load_*` helpers in `tests/common.rs`; if the
+`PQ_GOVERNANCE_WASM` environment variables, read by the `must_load_*` helpers in `tests/common.rs`; if the
 env var is unset and no pre-built WASM is found,
 `test-utils::contract_build::ContractBuilder` builds it on the fly (useful for
 local iteration).

@@ -1,0 +1,28 @@
+[package]
+name = "pq-signer-interface"
+version = "0.1.0"
+license = { workspace = true }
+edition = { workspace = true }
+
+[features]
+abi = ["borsh/unstable__schema", "mpc-primitives/abi", "near-mpc-contract-interface/abi", "schemars"]
+
+[dependencies]
+borsh = { workspace = true }
+derive_more = { workspace = true }
+mpc-primitives = { workspace = true }
+near-account-id = { workspace = true, features = ["borsh", "serde"] }
+near-mpc-contract-interface = { workspace = true }
+serde = { workspace = true }
+serde_with = { workspace = true, features = ["base64"] }
+sha2 = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+schemars = { workspace = true, optional = true }
+
+[dev-dependencies]
+rstest = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true
