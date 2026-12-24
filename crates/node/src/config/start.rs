@@ -2,6 +2,7 @@ use crate::home_paths;
 use anyhow::Context;
 use launcher_interface::types::{PccsEndpointConfig, TeeAuthorityConfig, TeeConfig};
 use mpc_node_config::{ConfigFile, DownloadConfigType, NearInitConfig, StartConfig};
+use near_account_id::AccountId;
 use near_mpc_bounded_collections::NonEmptyVec;
 use std::path::Path;
 use tee_authority::tee_authority::{
@@ -67,6 +68,41 @@ impl StartConfigExt for StartConfig {
 
         Ok(())
     }
+}
+
+/// Makes the NEAR node follow `account_id`, in addition to the MPC contract. Runs at every start, so
+/// that it also takes effect on a node that was initialized without it.
+pub fn track_account(home_dir: &Path, account_id: &AccountId) -> anyhow::Result<()> {
+    let path = home_paths::near_config_file(home_dir);
+    let raw = std::fs::read_to_string(&path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
+    let mut config = serde_json::from_str(&raw).context("failed to parse NEAR config.json")?;
+    if add_tracked_account(&mut config, account_id)? {
+        write_near_config_atomic(&path, &config)?;
+        tracing::info!(%account_id, "NEAR node tracks another account");
+    }
+    Ok(())
+}
+
+/// Returns whether the config was changed.
+fn add_tracked_account(
+    config: &mut serde_json::Value,
+    account_id: &AccountId,
+) -> anyhow::Result<bool> {
+    let account_id = serde_json::json!(account_id);
+    let tracked = object_at(config, &[])?.get_mut("tracked_shards_config");
+    if tracked.as_deref() == Some(&serde_json::json!("AllShards")) {
+        return Ok(false);
+    }
+    let accounts = tracked
+        .and_then(|tracked| tracked.get_mut("Accounts"))
+        .and_then(serde_json::Value::as_array_mut)
+        .context("NEAR config.json should track the shards of accounts, or all shards")?;
+    if accounts.contains(&account_id) {
+        return Ok(false);
+    }
+    accounts.push(account_id);
+    Ok(true)
 }
 
 /// Runs [`near_indexer::init_configs`] to create the NEAR data directory.
@@ -323,6 +359,7 @@ mod tests {
     use super::*;
     use mpc_node_config::ChainId;
     use rstest::rstest;
+    use serde_json::json;
 
     fn near_init(chain_id: ChainId) -> NearInitConfig {
         NearInitConfig {
@@ -375,6 +412,32 @@ mod tests {
         assert_eq!(
             config["tracked_shards_config"],
             serde_json::json!({ "Accounts": ["v1.signer-prod.testnet"] })
+        );
+    }
+
+    #[rstest]
+    #[case::other_account(json!({ "Accounts": ["v1.signer"] }), Some(true), json!({ "Accounts": ["v1.signer", "governance.near"] }))]
+    #[case::tracked_already(json!({ "Accounts": ["governance.near"] }), Some(false), json!({ "Accounts": ["governance.near"] }))]
+    #[case::all_shards(json!("AllShards"), Some(false), json!("AllShards"))]
+    #[case::no_shards(json!("NoShards"), None, json!("NoShards"))]
+    fn add_tracked_account__should_keep_what_the_node_tracks(
+        #[case] tracked: serde_json::Value,
+        #[case] expected_change: Option<bool>,
+        #[case] expected: serde_json::Value,
+    ) {
+        // Given
+        let mut config = json!({ "tracked_shards_config": tracked });
+
+        // When
+        let changed = add_tracked_account(&mut config, &"governance.near".parse().unwrap()).ok();
+
+        // Then
+        assert_eq!(
+            (changed, config),
+            (
+                expected_change,
+                json!({ "tracked_shards_config": expected })
+            )
         );
     }
 

@@ -1,16 +1,9 @@
 use std::{path::PathBuf, time::Duration};
 
 use anyhow::{Context as _, bail, ensure};
-use base64::{Engine as _, prelude::BASE64_STANDARD};
 use chain_gateway::{ChainGateway, NodeConfig, NodeHandle};
 use clap::Parser;
-use near_mpc_contract_interface::types::Ed25519PublicKey;
-use pq_signer::{
-    config::StartConfig,
-    near_home,
-    session::{Config, PublishRegistration, Session},
-};
-use pq_signer_interface::method_names;
+use pq_signer::{config::StartConfig, near_home, service};
 use rustls::crypto::aws_lc_rs;
 use tee_authority::tee_authority::TeeAuthority;
 use tokio::{
@@ -63,24 +56,6 @@ async fn run(config: StartConfig, attester: TeeAuthority) -> anyhow::Result<()> 
     }
 }
 
-/// The operator can trust the log of a machine it runs, unlike a message from the network.
-struct LogRegistration;
-
-impl PublishRegistration for LogRegistration {
-    fn publish_registration(&self, identity: &Ed25519PublicKey, args: &[u8]) {
-        tracing::info!(
-            access_key = String::from(identity),
-            method = method_names::RESPOND,
-            "add this function-call access key for the governance contract to the slot's operator"
-        );
-        tracing::info!(
-            method = method_names::REQUEST_ROOT_SECRET,
-            args_base64 = BASE64_STANDARD.encode(args),
-            "submit this call to the governance contract as the slot's operator"
-        );
-    }
-}
-
 async fn sign_requests(
     gateway: &ChainGateway,
     config: StartConfig,
@@ -98,17 +73,13 @@ async fn sign_requests(
         "the contract runs on the chain with genesis {}, but the NEAR node follows {genesis_hash}",
         contract.genesis_hash
     );
-    let config = Config {
-        contract_id: contract.governance_contract_id,
-        genesis_hash,
-        slot: config.slot,
-    };
-    gateway.ensure_head_follows_tip().await;
-    loop {
-        Session::new(&config, gateway, gateway, &attester, &LogRegistration)
-            .run()
-            .await;
-    }
+    service::run(
+        gateway,
+        contract.governance_contract_id,
+        config.slot,
+        &attester,
+    )
+    .await
 }
 
 async fn node_stopped(node: &NodeHandle) {

@@ -215,6 +215,7 @@ impl IntegrationTestSetup {
             let config = ConfigFile {
                 cores: Some(4),
                 separate_asset_generation_runtime: true,
+                pq_signer: None,
                 // Indexer config is just a dummy.
                 indexer: IndexerConfig {
                     finality: Finality::Final,

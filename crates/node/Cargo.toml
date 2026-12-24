@@ -66,6 +66,7 @@ near-time = { workspace = true }
 node-types = { workspace = true }
 num_enum = { workspace = true }
 pprof = { workspace = true }
+pq-signer = { workspace = true }
 prometheus = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
