@@ -20,16 +20,14 @@ use pq_signer_interface::{ImageApproval, InitArgs, RequestId, SignerResponse, Sl
 
 use crate::{registration::RegisteredSigner, requests::KeyId, responses::PendingRequest};
 
-/// The most cosigners that a Zcash input can check.
-const MAX_SLOTS: usize = 20;
-
 #[near(contract_state)]
 #[derive(Debug, PanicOnDefault)]
 pub struct PqGovernance {
     owner: AccountId,
     proposed_owner: Option<AccountId>,
     requesters: Vec<AccountId>,
-    slot_operators: Vec<AccountId>,
+    /// Indexed by [`SlotId`]. Slots are never removed, because their keys may hold funds.
+    slots: Vec<Slot>,
     mpc_contract: AccountId,
     ckd_domain_id: DomainId,
     tee_verifier: AccountId,
@@ -47,6 +45,13 @@ pub struct PqGovernance {
     pending: IterableMap<RequestId, PendingRequest>,
     /// Only responses to pending requests.
     responses: LookupMap<(RequestId, SlotId), SignerResponse>,
+}
+
+#[near(serializers = [borsh, json])]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Slot {
+    pub(crate) operator: AccountId,
+    pub(crate) paused: bool,
 }
 
 #[near(serializers = [borsh])]
@@ -69,15 +74,11 @@ enum StorageKey {
 impl PqGovernance {
     #[init]
     pub fn init(args: InitArgs) -> Self {
-        require!(
-            (1..=MAX_SLOTS).contains(&args.slot_operators.len()),
-            "the number of slots must be between 1 and 20"
-        );
-        Self {
+        let mut contract = Self {
             owner: args.owner,
             proposed_owner: None,
             requesters: args.requesters,
-            slot_operators: args.slot_operators,
+            slots: Vec::new(),
             mpc_contract: args.mpc_contract,
             ckd_domain_id: args.ckd_domain_id,
             tee_verifier: args.tee_verifier,
@@ -91,7 +92,11 @@ impl PqGovernance {
             first_valid_request_id: 0,
             pending: IterableMap::new(StorageKey::Pending),
             responses: LookupMap::new(StorageKey::Responses),
+        };
+        for operator in args.slot_operators {
+            contract.push_slot(operator);
         }
+        contract
     }
 
     /// Signers can use the image once the approval delay has passed.
@@ -117,15 +122,29 @@ impl PqGovernance {
             .retain(|image| image.approval.image_hash != image_hash);
     }
 
+    /// Existing slots and their keys stay the same.
+    pub fn add_slot(&mut self, operator: AccountId) -> SlotId {
+        self.assert_owner();
+        self.push_slot(operator)
+    }
+
+    /// Stops requests to the slot and responses from it. Its key does not change, so it can sign
+    /// again after [`Self::unpause_slot`].
+    pub fn pause_slot(&mut self, slot: SlotId) {
+        self.assert_owner();
+        self.slot_mut(slot).paused = true;
+    }
+
+    pub fn unpause_slot(&mut self, slot: SlotId) {
+        self.assert_owner();
+        self.slot_mut(slot).paused = false;
+    }
+
     /// Replaces the only account that may start signers for the slot. Signers that the previous
     /// operator started stop immediately.
     pub fn set_slot_operator(&mut self, slot: SlotId, operator: AccountId) {
         self.assert_owner();
-        let current = self
-            .slot_operators
-            .get_mut(usize::from(slot))
-            .expect("the slot should exist");
-        *current = operator;
+        self.slot_mut(slot).operator = operator;
     }
 
     pub fn add_requester(&mut self, requester: AccountId) {
@@ -175,6 +194,11 @@ impl PqGovernance {
         &self.owner
     }
 
+    /// Indexed by [`SlotId`].
+    pub fn slots(&self) -> &[Slot] {
+        &self.slots
+    }
+
     pub fn requesters(&self) -> &[AccountId] {
         &self.requesters
     }
@@ -191,6 +215,36 @@ impl PqGovernance {
             env::predecessor_account_id() == self.owner,
             "the caller is not the owner"
         );
+    }
+
+    fn push_slot(&mut self, operator: AccountId) -> SlotId {
+        let slot = SlotId::try_from(self.slots.len()).expect("there should be at most 256 slots");
+        self.slots.push(Slot {
+            operator,
+            paused: false,
+        });
+        slot
+    }
+
+    fn slot_mut(&mut self, slot: SlotId) -> &mut Slot {
+        self.slots
+            .get_mut(usize::from(slot))
+            .expect("the slot should exist")
+    }
+
+    /// Whether the slot exists, and neither it nor the whole contract is paused.
+    fn can_sign(&self, slot: SlotId) -> bool {
+        !self.paused
+            && self
+                .slots
+                .get(usize::from(slot))
+                .is_some_and(|slot| !slot.paused)
+    }
+
+    fn is_operator(&self, slot: SlotId, account: &AccountId) -> bool {
+        self.slots
+            .get(usize::from(slot))
+            .is_some_and(|slot| slot.operator == *account)
     }
 
     fn usable_images(&self) -> impl Iterator<Item = &ImageApproval> {
@@ -223,6 +277,9 @@ mod tests {
     #[case::approve_image(|c: &mut PqGovernance| c.approve_image(image_approval()))]
     #[case::revoke_image(|c: &mut PqGovernance| c.revoke_image(image_approval().image_hash))]
     #[case::set_slot_operator(|c: &mut PqGovernance| c.set_slot_operator(0, OPERATOR.parse().unwrap()))]
+    #[case::add_slot(|c: &mut PqGovernance| { c.add_slot(OPERATOR.parse().unwrap()); })]
+    #[case::pause_slot(|c: &mut PqGovernance| c.pause_slot(0))]
+    #[case::unpause_slot(|c: &mut PqGovernance| c.unpause_slot(0))]
     #[case::add_requester(|c: &mut PqGovernance| c.add_requester(OPERATOR.parse().unwrap()))]
     #[case::remove_requester(|c: &mut PqGovernance| c.remove_requester(OPERATOR.parse().unwrap()))]
     #[case::pause(PqGovernance::pause)]
@@ -266,6 +323,24 @@ mod tests {
 
         // Then
         assert_eq!(contract.approved_images(), Vec::<&ImageApproval>::new());
+    }
+
+    #[test]
+    fn add_slot__should_keep_the_existing_slots() {
+        // Given
+        let mut contract = contract();
+        let mut expected = contract.slots().to_vec();
+        call_as(OWNER, NOW_SECONDS);
+
+        // When
+        let slot = contract.add_slot("third-operator.near".parse().unwrap());
+
+        // Then
+        expected.push(Slot {
+            operator: "third-operator.near".parse().unwrap(),
+            paused: false,
+        });
+        assert_eq!((slot, contract.slots()), (2, expected.as_slice()));
     }
 
     #[test]

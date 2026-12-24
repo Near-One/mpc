@@ -28,7 +28,7 @@ impl PqGovernance {
         let Some(signer) = self.active_signer(slot, &identity) else {
             return Poll::Unauthorized;
         };
-        if self.paused {
+        if !self.can_sign(slot) {
             return Poll::Paused;
         }
         Poll::Active {

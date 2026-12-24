@@ -3396,6 +3396,7 @@ dependencies = [
  "zcash_protocol",
  "zcash_script",
  "zcash_transparent",
+ "zpq-blake2-160",
 ]
 
 [[package]]

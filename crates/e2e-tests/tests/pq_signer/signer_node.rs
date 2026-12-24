@@ -12,6 +12,7 @@ use near_account_id::AccountId;
 use near_indexer::InitConfigArgs;
 use near_mpc_contract_interface::types::Ed25519PublicKey;
 use pq_signer::session::{Config, GenerateAttestation, PublishRegistration, Session};
+use pq_signer_interface::SlotId;
 use tee_verifier_interface::{
     CollateralDates, QuoteBytes, Report, VerificationResultWithCollateralDates,
 };
@@ -55,6 +56,7 @@ impl SignerNode {
     pub async fn run_signer(
         &self,
         contract_id: AccountId,
+        slot: SlotId,
         registrations: mpsc::UnboundedSender<Vec<u8>>,
     ) {
         let genesis_hash = self
@@ -65,7 +67,7 @@ impl SignerNode {
         let config = Config {
             contract_id,
             genesis_hash: genesis_hash.0.into(),
-            slot: 0,
+            slot,
         };
         let publisher = OperatorInbox(registrations);
         Session::new(&config, &self.gateway, &self.gateway, &FakeTee, &publisher)

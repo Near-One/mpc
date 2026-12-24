@@ -25,6 +25,8 @@ use zcash::Withdrawal;
 
 const CKD_DOMAIN: DomainId = DomainId(0);
 const SLOT: SlotId = 0;
+const OFFLINE_SLOT: SlotId = 1;
+const OTHER_SLOT: SlotId = 2;
 const TREASURY_PATH: &str = "zcash-treasury";
 const REGISTRATION_GAS: NearGas = NearGas::from_tgas(600);
 const CALL_GAS: NearGas = NearGas::from_tgas(100);
@@ -34,7 +36,7 @@ const CALL_GAS: NearGas = NearGas::from_tgas(100);
 async fn pq_signer__should_sign_a_zcash_transaction_requested_on_chain() {
     // Given
     let bridge = Bridge::start(common::PQ_SIGNER_PORT_SEED).await;
-    let scenario = bridge.with_registered_signer(async |_| {
+    let scenario = bridge.with_registered_signer(SLOT, async |_| {
         let treasury_public_key = bridge.sign(&[]).await.public_key;
         let withdrawal = Withdrawal::new(&treasury_public_key);
 
@@ -61,7 +63,7 @@ async fn pq_signer__should_return_the_largest_request_to_the_caller() {
 
     // When
     let response = bridge
-        .with_registered_signer(async |_| bridge.sign(&digests).await)
+        .with_registered_signer(SLOT, async |_| bridge.sign(&digests).await)
         .await;
 
     // Then
@@ -72,11 +74,49 @@ async fn pq_signer__should_return_the_largest_request_to_the_caller() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[expect(non_snake_case)]
+async fn pq_signer__should_return_two_of_three_slots_while_one_is_offline() {
+    // Given
+    let bridge = Bridge::start(common::PQ_SIGNER_MULTISIG_PORT_SEED).await;
+    let slots = [SLOT, OFFLINE_SLOT, OTHER_SLOT];
+    let digest = [7; 32];
+
+    // When
+    let mut responses = bridge
+        .with_registered_signer(SLOT, async |_| {
+            bridge
+                .with_registered_signer(OTHER_SLOT, async |_| {
+                    bridge.sign_with(&slots, 2, &[digest]).await
+                })
+                .await
+        })
+        .await;
+
+    // Then
+    responses.sort_by_key(|response| response.slot);
+    let [first, second] = responses.as_slice() else {
+        panic!("two slots should respond");
+    };
+    assert_eq!((first.slot, second.slot), (SLOT, OTHER_SLOT));
+    assert_ne!(first.public_key, second.public_key);
+    for response in [first, second] {
+        assert!(zpq_blake2_160::verify(
+            &response.public_key,
+            &digest,
+            b"ZcashT",
+            &response.signatures[0]
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[expect(non_snake_case)]
 async fn pq_signer__should_recover_the_same_key_after_a_tee_is_lost() {
     // Given
     let bridge = Bridge::start(common::PQ_SIGNER_RECOVERY_PORT_SEED).await;
     let (lost_identity, original_key) = bridge
-        .with_registered_signer(async |identity| (identity, bridge.sign(&[]).await.public_key))
+        .with_registered_signer(SLOT, async |identity| {
+            (identity, bridge.sign(&[]).await.public_key)
+        })
         .await;
 
     // When
@@ -87,7 +127,7 @@ async fn pq_signer__should_recover_the_same_key_after_a_tee_is_lost() {
             .send(response.public_key)
             .expect("the new signer should still be running");
     };
-    let new_signer = bridge.with_registered_signer(async |identity| {
+    let new_signer = bridge.with_registered_signer(SLOT, async |identity| {
         let key = recovered_key.await.expect("the request should be answered");
         (identity, key)
     });
@@ -165,7 +205,7 @@ impl Bridge {
                 &json!({ "args": InitArgs {
                     owner: bridge.dao.id.clone(),
                     requesters: vec![bridge.requester.id.clone()],
-                    slot_operators: vec![bridge.operator.id.clone()],
+                    slot_operators: vec![bridge.operator.id.clone(); 3],
                     mpc_contract: bridge.cluster.contract_id().clone(),
                     ckd_domain_id: CKD_DOMAIN,
                     tee_verifier,
@@ -188,12 +228,13 @@ impl Bridge {
     /// `scenario` is done.
     async fn with_registered_signer<T>(
         &self,
+        slot: SlotId,
         scenario: impl AsyncFnOnce(Ed25519PublicKey) -> T,
     ) -> T {
         let (sender, mut registrations) = mpsc::unbounded_channel();
         let signer = self
             .signer_node
-            .run_signer(self.contract_id.clone(), sender);
+            .run_signer(self.contract_id.clone(), slot, sender);
         let scenario = async {
             let registration = registrations
                 .recv()
@@ -209,7 +250,7 @@ impl Bridge {
     }
 
     async fn register(&self, registration: Vec<u8>) -> Ed25519PublicKey {
-        let (_, keys, _): (SlotId, SignerKeys, DstackAttestation) =
+        let (slot, keys, _): (SlotId, SignerKeys, DstackAttestation) =
             borsh::from_slice(&registration).expect("the registration should decode");
         let _ = self
             .submit(
@@ -242,7 +283,7 @@ impl Bridge {
                 self.contract_id.clone(),
                 ViewArgs::new(
                     "active_signers",
-                    serde_json::to_vec(&json!({ "slot": SLOT })).unwrap(),
+                    serde_json::to_vec(&json!({ "slot": slot })).unwrap(),
                 ),
             )
             .await
@@ -252,8 +293,22 @@ impl Bridge {
         keys.identity
     }
 
-    /// Waits for the only slot to respond.
+    /// Asks [`SLOT`] only.
     async fn sign(&self, digests: &[[u8; 32]]) -> SignerResponse {
+        let [response] = self
+            .sign_with(&[SLOT], 1, digests)
+            .await
+            .try_into()
+            .expect("one slot should respond");
+        response
+    }
+
+    async fn sign_with(
+        &self,
+        slots: &[SlotId],
+        min_slots: u8,
+        digests: &[[u8; 32]],
+    ) -> Vec<SignerResponse> {
         let digests: Vec<_> = digests.iter().copied().map(SignatureDigest::new).collect();
         let outcome = self
             .call(
@@ -263,16 +318,13 @@ impl Bridge {
                     "path": TREASURY_PATH,
                     "scheme": SignatureScheme::BonsaiZcash,
                     "digests": digests,
-                    "min_slots": 1,
+                    "slots": slots,
+                    "min_slots": min_slots,
                 }),
             )
             .await;
         let result = outcome.result().expect("the call should return a result");
-        let [response]: [SignerResponse; 1] = borsh::from_slice::<Vec<SignerResponse>>(&result)
-            .expect("the result should decode")
-            .try_into()
-            .expect("one slot should respond");
-        response
+        borsh::from_slice(&result).expect("the result should decode")
     }
 
     async fn call(

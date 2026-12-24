@@ -88,7 +88,7 @@ impl PqGovernance {
     ) -> Promise {
         let operator = env::predecessor_account_id();
         require!(
-            self.slot_operators.get(usize::from(slot)) == Some(&operator),
+            self.is_operator(slot, &operator),
             "the caller is not the operator of the slot"
         );
         let registration = Registration {
@@ -208,7 +208,7 @@ impl PqGovernance {
     /// without touching the stored signers.
     fn is_active(&self, slot: SlotId, signer: &RegisteredSigner) -> bool {
         now_seconds() < signer.expires_at_seconds
-            && self.slot_operators.get(usize::from(slot)) == Some(&signer.operator)
+            && self.is_operator(slot, &signer.operator)
             && self.usable_images().any(|image| *image == signer.image)
     }
 

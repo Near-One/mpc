@@ -63,6 +63,7 @@ zcash_primitives = { workspace = true }
 zcash_protocol = { workspace = true }
 zcash_script = { workspace = true }
 zcash_transparent = { workspace = true }
+zpq-blake2-160 = { workspace = true }
 
 [[test]]
 name = "e2e"

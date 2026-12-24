@@ -14,7 +14,7 @@ use near_mpc_contract_interface::types::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-/// Identifies one cosigner key set. Replicas of a cosigner share its slot, and so its keys.
+/// Identifies one cosigner key set. Never reused. Replicas of a cosigner share its slot, and so its keys.
 pub type SlotId = u8;
 
 /// Increases by one with every request.
