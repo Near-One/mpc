@@ -473,6 +473,7 @@ impl MpcNodeSetup {
                 pprof_bind_address: format!("127.0.0.1:{}", self.ports.pprof).parse()?,
                 cores: Some(4),
                 separate_asset_generation_runtime: true,
+                pq_signer: None,
                 indexer: IndexerConfig {
                     validate_genesis: true,
                     mpc_contract_id: mpc_contract,

@@ -190,6 +190,17 @@ pub struct ConfigFile {
     /// signing. Set to false to run it on the main MPC runtime.
     #[serde(default = "default_true")]
     pub separate_asset_generation_runtime: bool,
+    /// If set, the node also signs with post-quantum keys for a slot of the PQ governance contract.
+    #[serde(default)]
+    pub pq_signer: Option<PqSignerConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PqSignerConfig {
+    /// The slot whose operator registers this node.
+    pub slot: u8,
+    pub governance_contract_id: AccountId,
 }
 
 impl ConfigFile {

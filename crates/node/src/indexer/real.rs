@@ -9,6 +9,7 @@ use crate::config;
 use crate::indexer::configs::IndexerConfigExt;
 use crate::indexer::tee;
 use crate::indexer::tx_sender::{TransactionProcessorHandle, TransactionSender};
+use crate::pq_signer::PqSigner;
 use crate::types::LogTransaction;
 use chain_gateway::ChainGateway;
 use chain_gateway::near_data_wipe;
@@ -57,6 +58,7 @@ pub fn spawn_real_indexer(
     mpc_indexer_config: IndexerConfig,
     my_near_account_id: AccountId,
     account_secret_key: SigningKey,
+    pq_signer: Option<PqSigner>,
     indexer_exit_sender: oneshot::Sender<anyhow::Result<()>>,
     protocol_state_sender: watch::Sender<ProtocolContractState>,
     migration_state_sender: watch::Sender<(u64, ContractMigrationInfo)>,
@@ -179,6 +181,11 @@ pub fn spawn_real_indexer(
             if txn_sender_sender.send(txn_sender).is_err() {
                 tracing::error!("Failed to send txn_sender back to main thread.")
             };
+
+            // Runs here, so that it stops together with the NEAR node.
+            if let Some(pq_signer) = pq_signer {
+                tokio::spawn(pq_signer.run(indexer_state.gateway.clone()));
+            }
 
             #[cfg(feature = "network-hardship-simulation")]
             let process_blocks_receiver = {

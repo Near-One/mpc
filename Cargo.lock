@@ -6496,6 +6496,7 @@ dependencies = [
  "num_enum",
  "pprof",
  "pprof_util",
+ "pq-signer",
  "prometheus",
  "rand 0.10.5",
  "regex",

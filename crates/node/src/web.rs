@@ -514,6 +514,7 @@ mod tests {
             },
             cores: Some(4),
             separate_asset_generation_runtime: true,
+            pq_signer: None,
         }
     }
 

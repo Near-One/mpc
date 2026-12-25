@@ -51,6 +51,7 @@ mod indexer;
 mod key_events;
 mod mpc_client;
 mod network;
+mod pq_signer;
 mod protocol;
 mod protocol_version;
 mod providers;

@@ -8,7 +8,9 @@ use crate::{
     home_paths,
     indexer::{IndexerAPI, real, tx_sender::TransactionSender},
     keyshare::{KeyStorageConfig, KeyshareStorage},
-    migration_service, profiler, tracking,
+    migration_service,
+    pq_signer::PqSigner,
+    profiler, tracking,
     types::SubmittedTransaction,
     web::{
         self, DebugRequest,
@@ -64,6 +66,9 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
     // Must run before `spawn_real_indexer` loads/validates the config, and
     // after `init_logging` so its logs are emitted. No-op for the `start` path.
     config.ensure_near_initialized()?;
+    if let Some(pq_signer) = &config.node.pq_signer {
+        start::track_account(&config.home_dir, &pq_signer.governance_contract_id)?;
+    }
 
     // Log startup info
     tracing::info!("{}", *crate::MPC_VERSION_STRING);
@@ -139,6 +144,11 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
         .tee
         .clone()
         .into_tee_authority(config.pccs_endpoints.clone())?;
+    let pq_signer = node_config
+        .pq_signer
+        .clone()
+        .map(|config| PqSigner::new(config, tee_authority.clone()))
+        .transpose()?;
     let tls_public_key = &secrets.persistent_secrets.p2p_private_key.verifying_key();
 
     let account_public_key = &secrets.persistent_secrets.near_signer_key.verifying_key();
@@ -234,6 +244,7 @@ pub async fn run_mpc_node(mut config: StartConfig) -> anyhow::Result<()> {
         node_config.indexer.clone(),
         node_config.my_near_account_id.clone(),
         persistent_secrets.near_signer_key.clone(),
+        pq_signer,
         indexer_exit_sender,
         protocol_state_sender,
         migration_state_sender,
